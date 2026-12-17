@@ -1,0 +1,36 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+
+# Local databases & raw debug payloads
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Node & Frontend build artifacts
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
