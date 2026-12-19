@@ -6,6 +6,8 @@ __pycache__/
 *$py.class
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .hypothesis/
 .coverage
 htmlcov/
@@ -23,6 +25,7 @@ htmlcov/
 
 # Node & Frontend build artifacts
 node_modules/
+dist/
 frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
@@ -34,3 +37,6 @@ test-results/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local-only notes/scripts
+LOCAL_COMMANDS.md
