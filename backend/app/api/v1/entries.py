@@ -8,9 +8,39 @@ from app.adapters.fpl_client import FPLAdapterError, FPLClient, FPLNotFoundError
 from app.config import settings
 from app.db.models import DataSnapshot, Gameweek, Player, Season
 from app.db.session import get_db
-from app.schemas.squad import EntrySquadResponse, SquadPick, SquadState
+from app.schemas.squad import ChipName, EntrySquadResponse, SquadPick, SquadState, UsedChip
 
 router = APIRouter()
+
+FPL_CHIP_NAME_MAP: dict[str, ChipName] = {
+    "wildcard": "wildcard",
+    "freehit": "free_hit",
+    "3xc": "triple_captain",
+    "bboost": "bench_boost",
+}
+
+
+def _parse_used_chips(raw_chips: object) -> list[UsedChip]:
+    """Normalize official FPL history['chips'] entries into UsedChip list."""
+    if not isinstance(raw_chips, list):
+        return []
+    parsed: list[UsedChip] = []
+    for item in raw_chips:
+        if not isinstance(item, dict):
+            continue
+        raw_name = str(item.get("name") or "").strip().lower()
+        mapped = FPL_CHIP_NAME_MAP.get(raw_name)
+        raw_event = item.get("event")
+        if mapped is None or raw_event is None:
+            continue
+        try:
+            ev = int(raw_event)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= ev <= settings.total_gameweeks:
+            parsed.append(UsedChip(name=mapped, event=ev))
+    parsed.sort(key=lambda c: c.event)
+    return parsed
 
 
 def get_fpl_client() -> FPLClient:
@@ -139,6 +169,7 @@ async def get_entry_squad(
     # Estimate free transfers conservatively from recent history if not explicitly exposed
     current_history = history_data.get("current", [])
     free_transfers = _estimate_free_transfers(current_history if isinstance(current_history, list) else [])
+    used_chips = _parse_used_chips(history_data.get("chips"))
 
     latest_ok = db.scalar(
         select(DataSnapshot)
@@ -154,6 +185,7 @@ async def get_entry_squad(
         entry_name=str(entry_data.get("name") or f"Entry {entry_id}"),
         gameweek=target_gw,
         squad=SquadState(picks=squad_picks, bank=bank, free_transfers=free_transfers),
+        used_chips=used_chips,
         data_as_of=latest_ok.fetched_at if latest_ok else None,
         is_stale=is_stale,
     )

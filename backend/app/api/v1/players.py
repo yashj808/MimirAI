@@ -63,6 +63,8 @@ def list_players(
             fpl_id=p.fpl_id,
             team_id=p.team_id,
             team_short_name=p.team.short_name if p.team else "UNK",
+            team_code=p.team.code if p.team else None,
+            photo_code=p.code,
             name=p.name,
             web_name=p.web_name,
             position=p.position,  # type: ignore[arg-type]
@@ -187,6 +189,8 @@ async def get_player_insights(
         fpl_id=player.fpl_id,
         team_id=player.team_id,
         team_short_name=player.team.short_name if player.team else "UNK",
+        team_code=player.team.code if player.team else None,
+        photo_code=player.code,
         name=player.name,
         web_name=player.web_name,
         position=player.position,  # type: ignore[arg-type]

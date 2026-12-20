@@ -1,0 +1,22 @@
+[
+  {
+    "id": 101,
+    "event": 3,
+    "team_h": 1,
+    "team_a": 2,
+    "kickoff_time": "2026-08-29T14:00:00Z",
+    "team_h_difficulty": 3,
+    "team_a_difficulty": 4,
+    "finished": false
+  },
+  {
+    "id": 102,
+    "event": 38,
+    "team_h": 2,
+    "team_a": 1,
+    "kickoff_time": null,
+    "team_h_difficulty": null,
+    "team_a_difficulty": 2,
+    "finished": false
+  }
+]

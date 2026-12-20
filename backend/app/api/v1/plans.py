@@ -1,6 +1,6 @@
 from collections import defaultdict
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.db.models import Fixture
@@ -11,10 +11,13 @@ from app.schemas.plans import (
     PlanOptimizeRequest,
     PlanOptimizeResponse,
     ProjectionsResponse,
+    TransferRecommendRequest,
+    TransferRecommendResponse,
 )
 from app.services.evaluator import evaluate_transfer_plan, load_planner_context, load_teams_by_id
 from app.services.optimizer import optimize_transfer_plans
 from app.services.projection import project_player_gameweek
+from app.services.recommender import recommend_transfers
 
 router = APIRouter()
 
@@ -69,3 +72,15 @@ def optimize_plan(
 ) -> PlanOptimizeResponse:
     """Rank legal transfer plans across the chosen horizon (up to GW38)."""
     return optimize_transfer_plans(db, payload)
+
+
+@router.post("/plans/recommend", response_model=TransferRecommendResponse)
+def recommend_plan(
+    payload: TransferRecommendRequest,
+    db: Session = Depends(get_db),
+) -> TransferRecommendResponse:
+    """AI Transfer Recommender: decide transfer vs roll using EO%, stats, and 6-GW roadmap."""
+    try:
+        return recommend_transfers(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

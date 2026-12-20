@@ -1,0 +1,80 @@
+{
+  "events": [
+    {
+      "id": 1,
+      "name": "Gameweek 1",
+      "deadline_time": "2026-08-14T17:30:00Z",
+      "finished": true,
+      "is_current": false,
+      "is_next": false
+    },
+    {
+      "id": 2,
+      "name": "Gameweek 2",
+      "deadline_time": "2026-08-22T10:00:00Z",
+      "finished": false,
+      "is_current": true,
+      "is_next": false
+    },
+    {
+      "id": 3,
+      "name": "Gameweek 3",
+      "deadline_time": "2026-08-29T10:00:00Z",
+      "finished": false,
+      "is_current": false,
+      "is_next": true
+    }
+  ],
+  "teams": [
+    {
+      "id": 1,
+      "name": "Arsenal",
+      "short_name": "ARS",
+      "strength_attack_home": 1350,
+      "strength_attack_away": 1300,
+      "strength_defence_home": 1340,
+      "strength_defence_away": 1290
+    },
+    {
+      "id": 2,
+      "name": "Aston Villa",
+      "short_name": "AVL",
+      "strength_attack_home": 1220,
+      "strength_attack_away": 1180,
+      "strength_defence_home": 1200,
+      "strength_defence_away": 1150
+    }
+  ],
+  "elements": [
+    {
+      "id": 10,
+      "first_name": "Bukayo",
+      "second_name": "Saka",
+      "web_name": "Saka",
+      "team": 1,
+      "element_type": 3,
+      "now_cost": 100,
+      "status": "a",
+      "chance_of_playing_next_round": 100,
+      "selected_by_percent": "38.5",
+      "form": "7.2",
+      "total_points": 42,
+      "minutes": 450
+    },
+    {
+      "id": 20,
+      "first_name": "Ollie",
+      "second_name": "Watkins",
+      "web_name": "Watkins",
+      "team": 2,
+      "element_type": 4,
+      "now_cost": 90,
+      "status": "a",
+      "chance_of_playing_next_round": 100,
+      "selected_by_percent": "29.1",
+      "form": "6.0",
+      "total_points": 35,
+      "minutes": 430
+    }
+  ]
+}

@@ -1,0 +1,392 @@
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from hypothesis import given
+from hypothesis import strategies as st
+from sqlalchemy.orm import Session
+
+from app.adapters.fpl_client import FPLClient
+from app.api.v1.entries import get_fpl_client
+from app.config import settings
+from app.db.models import Gameweek, Player, Season, Team
+from app.db.session import get_db
+from app.main import create_app
+from app.schemas.plans import TransferMove
+from app.schemas.squad import SquadPick, SquadState
+from app.services.rules import (
+    DEFAULT_RULES,
+    apply_transfers_for_gameweek,
+    calculate_selling_price,
+    validate_squad,
+)
+
+
+def _mock_pool() -> dict[int, Player]:
+    """Create a 25-player pool across 6 clubs with all 4 positions."""
+    pool: dict[int, Player] = {}
+    specs = [
+        # (id, team_id, pos, price)
+        (1, 1, "GKP", 50),
+        (2, 2, "GKP", 45),
+        (3, 3, "GKP", 40),
+        (4, 1, "DEF", 60),
+        (5, 2, "DEF", 55),
+        (6, 3, "DEF", 50),
+        (7, 4, "DEF", 45),
+        (8, 5, "DEF", 45),
+        (9, 6, "DEF", 40),
+        (10, 1, "MID", 100),
+        (11, 2, "MID", 85),
+        (12, 3, "MID", 75),
+        (13, 4, "MID", 65),
+        (14, 5, "MID", 55),
+        (15, 6, "MID", 50),
+        (16, 1, "FWD", 95),
+        (17, 2, "FWD", 90),
+        (18, 3, "FWD", 75),
+        (19, 4, "FWD", 60),
+    ]
+    for pid, tid, pos, price in specs:
+        pool[pid] = SimpleNamespace(id=pid, team_id=tid, position=pos, price=price)  # type: ignore[assignment]
+    return pool
+
+
+def _legal_squad() -> SquadState:
+    # 2 GKP (1,2), 5 DEF (4,5,6,7,8), 5 MID (10,11,12,13,14), 3 FWD (16,17,18)
+    # Club counts: 1->3 (1,4,10), 2->3 (2,5,11), 3->3 (6,12,18), 4->2 (7,13), 5->2 (8,14), wait 16,17 -> club 1&2 would be 4!
+    # Let's use 16(club1)->swap to 19(club4), 17(club2)->swap to 18(club3)... let's make club counts <= 3:
+    # GKP: 1(c1), 2(c2)
+    # DEF: 4(c1), 5(c2), 6(c3), 7(c4), 8(c5)
+    # MID: 11(c2), 12(c3), 13(c4), 14(c5), 15(c6)
+    # FWD: 16(c1), 18(c3), 19(c4)
+    # Counts: c1=3(1,4,16), c2=3(2,5,11), c3=3(6,12,18), c4=3(7,13,19), c5=2(8,14), c6=1(15)
+    xi_ids = [1, 4, 5, 6, 7, 11, 12, 13, 16, 18, 19]
+    bench_ids = [2, 8, 14, 15]
+    picks = []
+    for idx, pid in enumerate(xi_ids + bench_ids, start=1):
+        picks.append(
+            SquadPick(
+                player_id=pid,
+                position_in_squad=idx,
+                is_captain=(pid == 16),
+                is_vice_captain=(pid == 11),
+                purchase_price=_mock_pool()[pid].price,
+            )
+        )
+    return SquadState(picks=picks, bank=20, free_transfers=1)
+
+
+def test_selling_price_rule() -> None:
+    assert calculate_selling_price(60, 60) == 60
+    assert calculate_selling_price(60, 58) == 58
+    assert calculate_selling_price(60, 61) == 60  # +0.1 profit -> +0.0 selling
+    assert calculate_selling_price(60, 62) == 61  # +0.2 profit -> +0.1 selling
+    assert calculate_selling_price(60, 65) == 62  # +0.5 profit -> +0.2 selling
+
+
+def test_legal_squad_validates_and_rejects_club_and_budget_violations() -> None:
+    pool = _mock_pool()
+    squad = _legal_squad()
+    assert validate_squad(squad.picks, pool, DEFAULT_RULES) == []
+
+    # Transferring 14 (club5, price 55) -> 10 (club1, price 100) violates BOTH club limit (c1=4) and budget (20 + 55 - 100 = -25)
+    move = TransferMove(gameweek=3, out_player_id=14, in_player_id=10)
+    _, _, _, reasons = apply_transfers_for_gameweek(squad, [move], pool, DEFAULT_RULES)
+    assert any("Insufficient budget" in r for r in reasons)
+    assert any("Club limit exceeded" in r for r in reasons)
+
+
+def test_hit_cost_and_free_transfer_rollover() -> None:
+    pool = _mock_pool()
+    squad = _legal_squad()
+    # Roll 0 transfers -> next_ft becomes 2
+    next_sq, ft_used, hit, reasons = apply_transfers_for_gameweek(squad, [], pool, DEFAULT_RULES)
+    assert reasons == []
+    assert ft_used == 0
+    assert hit == 0
+    assert next_sq.free_transfers == 2
+
+    # Make 2 legal transfers when only 1 FT -> -4 hit
+    # Out: 7(DEF, c4, 45) -> 9(DEF, c6, 40); Out: 14(MID, c5, 55) -> 13? already in squad, use 9 & wait:
+    # Let's transfer 2(GKP, c2, 45) -> 3(GKP, c3? c3 already has 3: 6,12,18!)
+    # Add a club-5 GKP (20) and club-6 FWD (21) to pool
+    pool[20] = SimpleNamespace(id=20, team_id=5, position="GKP", price=45)  # type: ignore[assignment]
+    pool[21] = SimpleNamespace(id=21, team_id=6, position="DEF", price=40)  # type: ignore[assignment]
+    moves = [
+        TransferMove(gameweek=3, out_player_id=2, in_player_id=20),
+        TransferMove(gameweek=3, out_player_id=7, in_player_id=21),
+    ]
+    next_sq2, ft_used2, hit2, reasons2 = apply_transfers_for_gameweek(squad, moves, pool, DEFAULT_RULES)
+    assert reasons2 == []
+    assert ft_used2 == 1
+    assert hit2 == 4
+    assert next_sq2.free_transfers == 1
+
+
+@given(
+    purchase=st.integers(min_value=40, max_value=150),
+    current=st.integers(min_value=35, max_value=160),
+)
+def test_property_selling_price_bounded(purchase: int, current: int) -> None:
+    sp = calculate_selling_price(purchase, current)
+    if current <= purchase:
+        assert sp == current
+    else:
+        assert purchase <= sp <= current
+
+
+def test_entry_squad_import_endpoint(db_session: Session) -> None:
+    season = Season(name=settings.season_name, rules_version="v1")
+    db_session.add(season)
+    db_session.flush()
+    gw = Gameweek(season_id=season.id, number=3, name="Gameweek 3", is_current=True)
+    db_session.add(gw)
+    teams = [Team(season_id=season.id, fpl_id=i, name=f"Team {i}", short_name=f"T{i}") for i in range(1, 7)]
+    db_session.add_all(teams)
+    db_session.flush()
+
+    pool = _mock_pool()
+    for pid, p in pool.items():
+        db_session.add(
+            Player(
+                season_id=season.id,
+                fpl_id=100 + pid,
+                team_id=teams[p.team_id - 1].id,
+                name=f"Player {pid}",
+                web_name=f"P{pid}",
+                position=p.position,
+                price=p.price,
+            )
+        )
+    db_session.commit()
+
+    legal = _legal_squad()
+    picks_payload = {
+        "entry_history": {"bank": 15},
+        "picks": [
+            {
+                "element": 100 + pick.player_id,
+                "position": pick.position_in_squad,
+                "is_captain": pick.is_captain,
+                "is_vice_captain": pick.is_vice_captain,
+                "purchase_price": pick.purchase_price,
+                "selling_price": pick.purchase_price,
+            }
+            for pick in legal.picks
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/entry/12345/"):
+            return httpx.Response(200, json={"id": 12345, "name": "Mimir FC", "last_deadline_bank": 15})
+        if request.url.path.endswith("/entry/12345/history/"):
+            return httpx.Response(
+                200,
+                json={
+                    "current": [{"event": 1}, {"event": 2, "event_transfers": 0}],
+                    "chips": [
+                        {"name": "bboost", "event": 1},
+                        {"name": "wildcard", "event": 8},
+                        {"name": "3xc", "event": 3},
+                    ],
+                },
+            )
+        if request.url.path.endswith("/entry/12345/event/3/picks/"):
+            return httpx.Response(200, json=picks_payload)
+        return httpx.Response(404)
+
+    mock_client = FPLClient(
+        base_url="https://example.test/api",
+        max_retries=0,
+        backoff_seconds=0.0,
+        transport=httpx.MockTransport(handler),
+    )
+
+    app = create_app()
+    from app.db.session import get_db
+
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_fpl_client] = lambda: mock_client
+
+    with TestClient(app) as tc:
+        resp = tc.get("/api/v1/entries/12345/squad")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["entry_name"] == "Mimir FC"
+        assert data["gameweek"] == 3
+        assert data["squad"]["bank"] == 15
+        assert data["squad"]["free_transfers"] == 2
+        assert len(data["squad"]["picks"]) == 15
+        assert data["used_chips"] == [
+            {"name": "bench_boost", "event": 1},
+            {"name": "triple_captain", "event": 3},
+            {"name": "wildcard", "event": 8},
+        ]
+
+
+def _seed_entry_pool(db_session: Session, *, include_gw: bool = True) -> None:
+    season = Season(name=settings.season_name, rules_version="v1")
+    db_session.add(season)
+    db_session.flush()
+    if include_gw:
+        db_session.add(Gameweek(season_id=season.id, number=3, name="Gameweek 3", is_current=True))
+    teams = [Team(season_id=season.id, fpl_id=i, name=f"Team {i}", short_name=f"T{i}") for i in range(1, 7)]
+    db_session.add_all(teams)
+    db_session.flush()
+    for pid, p in _mock_pool().items():
+        db_session.add(
+            Player(
+                season_id=season.id,
+                fpl_id=100 + pid,
+                team_id=teams[p.team_id - 1].id,
+                name=f"Player {pid}",
+                web_name=f"P{pid}",
+                position=p.position,
+                price=p.price,
+            )
+        )
+    db_session.commit()
+
+
+def _make_picks_payload() -> dict:
+    legal = _legal_squad()
+    return {
+        "entry_history": {"bank": 10},
+        "picks": [
+            {
+                "element": 100 + pick.player_id,
+                "position": pick.position_in_squad,
+                "is_captain": pick.is_captain,
+                "is_vice_captain": pick.is_vice_captain,
+                "purchase_price": pick.purchase_price,
+                "selling_price": pick.purchase_price,
+            }
+            for pick in legal.picks
+        ],
+    }
+
+
+def test_entry_squad_validation_and_snapshot_errors(db_session: Session) -> None:
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_fpl_client] = lambda: FPLClient(
+        base_url="https://example.test/api",
+        max_retries=0,
+        backoff_seconds=0.0,
+        transport=httpx.MockTransport(lambda _req: httpx.Response(404)),
+    )
+
+    with TestClient(app) as tc:
+        for bad_id in (0, -5):
+            r = tc.get(f"/api/v1/entries/{bad_id}/squad")
+            assert r.status_code == 400
+
+        # Empty player snapshot -> 503
+        r_empty = tc.get("/api/v1/entries/12345/squad")
+        assert r_empty.status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_status"),
+    [
+        ("entry_404", 404),
+        ("picks_404", 404),
+        ("no_current_event_no_gw", 404),
+        ("upstream_500", 502),
+        ("upstream_timeout", 502),
+    ],
+)
+def test_entry_squad_upstream_and_gw_error_mapping(
+    db_session: Session, scenario: str, expected_status: int
+) -> None:
+    _seed_entry_pool(db_session, include_gw=(scenario != "no_current_event_no_gw"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if scenario == "upstream_timeout":
+            raise httpx.ReadTimeout("timeout", request=request)
+        if scenario == "upstream_500":
+            return httpx.Response(500)
+        if scenario == "entry_404":
+            return httpx.Response(404)
+        if request.url.path.endswith("/entry/12345/"):
+            current_event = None if scenario == "no_current_event_no_gw" else 3
+            return httpx.Response(200, json={"id": 12345, "name": "Test XI", "current_event": current_event})
+        if request.url.path.endswith("/entry/12345/history/"):
+            return httpx.Response(200, json={"current": []})
+        if request.url.path.endswith("/event/3/picks/"):
+            return httpx.Response(404)
+        return httpx.Response(404)
+
+    mock_client = FPLClient(
+        base_url="https://example.test/api",
+        max_retries=0,
+        backoff_seconds=0.0,
+        transport=httpx.MockTransport(handler),
+    )
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_fpl_client] = lambda: mock_client
+
+    with TestClient(app) as tc:
+        resp = tc.get("/api/v1/entries/12345/squad")
+        assert resp.status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("history_rows", "expected_ft"),
+    [
+        ([{"event": 1, "event_transfers": 0}], 1),
+        ([{"event": 1, "event_transfers": 0}, {"event": 2, "event_transfers": 0}], 2),
+        (
+            [
+                {"event": 1, "event_transfers": 0},
+                {"event": 2, "event_transfers": 0},
+                {"event": 3, "event_transfers": 0},
+                {"event": 4, "event_transfers": 0},
+                {"event": 5, "event_transfers": 0},
+                {"event": 6, "event_transfers": 0},
+            ],
+            5,
+        ),
+        (
+            [
+                {"event": 1, "event_transfers": 0},
+                {"event": 2, "event_transfers": 0},
+                {"event": 3, "event_transfers": 0},
+                {"event": 4, "event_transfers": 1},
+            ],
+            1,
+        ),
+    ],
+)
+def test_entry_squad_multi_gw_free_transfer_rollover(
+    db_session: Session, history_rows: list[dict], expected_ft: int
+) -> None:
+    _seed_entry_pool(db_session, include_gw=True)
+    picks_payload = _make_picks_payload()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/entry/12345/"):
+            return httpx.Response(200, json={"id": 12345, "name": "Rollover XI", "current_event": 3})
+        if request.url.path.endswith("/entry/12345/history/"):
+            return httpx.Response(200, json={"current": history_rows})
+        if request.url.path.endswith("/entry/12345/event/3/picks/"):
+            return httpx.Response(200, json=picks_payload)
+        return httpx.Response(404)
+
+    mock_client = FPLClient(
+        base_url="https://example.test/api",
+        max_retries=0,
+        backoff_seconds=0.0,
+        transport=httpx.MockTransport(handler),
+    )
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_fpl_client] = lambda: mock_client
+
+    with TestClient(app) as tc:
+        resp = tc.get("/api/v1/entries/12345/squad")
+        assert resp.status_code == 200
+        assert resp.json()["squad"]["free_transfers"] == expected_ft
