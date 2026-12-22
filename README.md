@@ -8,17 +8,20 @@ It imports a public FPL squad (read-only by Team ID) or accepts manual squad ent
 
 ## Key Features
 
-- **Full-season planning (GW1–GW38):** Fixtures, projections, and transfer optimization across the entire remaining season.
-- **Live & fresh data:** Background auto-refresh plus manual refresh (`POST /api/v1/meta/refresh`), always surfacing `data_as_of` and `is_stale` with SQLite snapshot fallback on upstream errors.
-- **Custom FDR (1–5):** User-defined `overall`, `attack`, and `defence` Fixture Difficulty Ratings stored in `localStorage` and synchronized across the Fixture Ticker, Pitch cards, Players table, and Player Insights Drawer.
-- **Transparent recommendations:** Deterministic drivers and uncertainty ranges for every projected player and transfer plan.
+- **Full-season planning (GW1–GW38):** Fixtures, projections, chip scheduling, and transfer optimization across the entire remaining season.
+- **Saved Transfer Drafts (2 slots):** Save up to 2 named drafts locally in `localStorage`—load, rename, update, or delete each draft independently while preserving global Custom FDR and watchlist settings.
+- **Live & fresh data:** Background auto-refresh plus manual refresh (`POST /api/v1/meta/refresh`) and automatic per-player GW match-history refresh, always surfacing `data_as_of` and `is_stale` with SQLite snapshot fallback on upstream errors.
+- **Tactical Matchup Context:** Data-backed pros, cons, verdict score (`Favorable` / `Balanced` / `Tough`), and calculated conclusion derived from live FPL team home/away records, positional signals, and official FDR.
+- **Yellow-Card Suspension Tracking:** Premier League / FPL accumulation rules (`5 YC` up to GW19 → 1-match ban, `10 YC` up to GW32 → 2-match ban, `15 YC` up to GW38 → 3-match ban) flagged across pitch cards, player tables, and Player Insights.
+- **Dashboard & Custom FDR (1–5):** Official FPL API FDR shown below the pitch by default, seamlessly switching to user-defined `overall`, `attack`, and `defence` Custom FDR synchronized across the Dashboard, Fixture Ticker, Pitch cards, Players table, and Player Insights Drawer.
+- **Dark-first Watermelon Gridline UI:** Defaults to dark mode (with light mode toggle), custom Mimir branding, face-only player avatars with blank black fallback, and deterministic projection drivers.
 
 ---
 
 ## Project Structure
 
-- `backend/` — FastAPI service, SQLAlchemy SQLite models, FPL API adapter, rules engine, projection service, full-season optimizer, and historical backtest.
-- `frontend/` — React + TypeScript + Vite client styled with **Tailwind CSS v4**, **shadcn/ui**, and **Watermelon Gridline Dashboard** (`DashboardShell`), featuring `HomeView`, `DecisionWorkspace`, `FixturesPage`, `PlayersPage`, `FreshnessBanner`, `SquadSetup`, `SquadPitchView`, `FixtureTicker`, `CustomFdrModal`, `ChipsBar`, `PlannerControls` (GW1–GW38), `PlanComparison` (Recharts), and `PlayerExplainDrawer`.
+- `backend/` — FastAPI service, SQLAlchemy SQLite models, FPL API adapter, rules engine (quotas, budget, chips, yellow-card suspension thresholds), projection & matchup service, full-season optimizer, transfer recommender, and historical backtest.
+- `frontend/` — React + TypeScript + Vite client styled with **Tailwind CSS v4**, **shadcn/ui**, and **Watermelon Gridline Dashboard** (`DashboardShell`, dark mode default), featuring `HomeView`, `VisualPitch`, `ChipsBar`, `FixtureTicker`, `DraftsModal`, `DecisionWorkspace`, `RecommenderPage`, `FixturesPage`, `PlayersPage`, `FreshnessBanner`, `SquadSetup`, `CustomFdrModal`, `PlannerControls` (GW1–GW38), `PlanComparison` (Recharts), and `PlayerExplainDrawer`.
 - `docs/` — Architecture documentation ([ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ---
