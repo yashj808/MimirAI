@@ -47,6 +47,7 @@ class Team(Base):
     strength_attack_away: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     strength_defence_home: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     strength_defence_away: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    position: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     players: Mapped[list["Player"]] = relationship(back_populates="team")
 
@@ -71,6 +72,13 @@ class Player(Base):
     form: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     total_points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    yellow_cards: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    red_cards: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    xg: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    xa: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    xgc: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    penalties_order: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    set_piece_order: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     team: Mapped["Team"] = relationship(back_populates="players")
 
@@ -108,6 +116,8 @@ class Fixture(Base):
     kickoff_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     home_difficulty: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     away_difficulty: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    home_score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    away_score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     finished: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     __table_args__ = (UniqueConstraint("season_id", "fpl_id", name="uq_fixture_season_fpl_id"),)

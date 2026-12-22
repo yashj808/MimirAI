@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -15,8 +16,9 @@ from app.schemas.players import (
     PlayersResponse,
     Position,
 )
-from app.services.projection import build_matchup_context
+from app.services.projection import build_matchup_context, project_player_gameweek
 from app.services.refresh import ingest_player_history
+from app.services.rules import evaluate_yellow_card_risk
 
 router = APIRouter()
 
@@ -75,6 +77,8 @@ def list_players(
             form=p.form,
             total_points=p.total_points,
             minutes=p.minutes,
+            yellow_cards=p.yellow_cards,
+            red_cards=p.red_cards,
         )
         for p in rows
     ]
@@ -103,12 +107,41 @@ async def get_player_insights(
     if player is None:
         raise HTTPException(status_code=404, detail=f"Player {player_id} not found.")
 
+    gw_stmt = select(Gameweek)
+    if season is not None:
+        gw_stmt = gw_stmt.where(Gameweek.season_id == season.id)
+    gw_by_id = {gw.id: gw for gw in db.scalars(gw_stmt).all()}
+
     stats = db.scalars(
         select(PlayerGameweekStat).where(PlayerGameweekStat.player_id == player.id)
     ).all()
 
+    latest_played_gw = max(
+        (gw.number for gw in gw_by_id.values() if gw.finished or gw.is_current),
+        default=0,
+    )
+    max_cached_gw = max(
+        (gw_by_id[s.gameweek_id].number for s in stats if s.gameweek_id in gw_by_id),
+        default=0,
+    )
+    has_live_gw = any(gw.is_current and not gw.finished for gw in gw_by_id.values())
+    latest_stat_updated = max(
+        (s.source_updated_at for s in stats if s.source_updated_at is not None),
+        default=None,
+    )
+    now = datetime.now(timezone.utc)
+    if latest_stat_updated is not None and latest_stat_updated.tzinfo is None:
+        latest_stat_updated = latest_stat_updated.replace(tzinfo=timezone.utc)
+    live_cache_expired = has_live_gw and (
+        latest_stat_updated is None
+        or (now - latest_stat_updated) >= timedelta(minutes=settings.refresh_interval_minutes)
+    )
+    needs_history_refresh = (
+        refresh or not stats or (latest_played_gw > max_cached_gw) or live_cache_expired
+    )
+
     is_stale = False
-    if refresh or not stats:
+    if needs_history_refresh:
         try:
             await ingest_player_history(db, player, client=fpl_client)
             stats = db.scalars(
@@ -117,15 +150,44 @@ async def get_player_insights(
         except (FPLNotFoundError, FPLAdapterError):
             is_stale = True
 
-    gw_stmt = select(Gameweek)
+    team_stmt = select(Team)
     if season is not None:
-        gw_stmt = gw_stmt.where(Gameweek.season_id == season.id)
-    gw_by_id = {gw.id: gw for gw in db.scalars(gw_stmt).all()}
+        team_stmt = team_stmt.where(Team.season_id == season.id)
+    teams_by_id = {t.id: t for t in db.scalars(team_stmt).all()}
+
+    sorted_stats = sorted(
+        (s for s in stats if s.gameweek_id in gw_by_id),
+        key=lambda s: gw_by_id[s.gameweek_id].number,
+    )
+    recent_stats = sorted_stats[-5:]
+    recent_gw_ids = [s.gameweek_id for s in recent_stats]
+    recent_fixtures_by_gw: dict[int, list[Fixture]] = {}
+    if recent_gw_ids:
+        recent_fix_stmt = select(Fixture).where(
+            Fixture.gameweek_id.in_(recent_gw_ids),
+            (Fixture.home_team_id == player.team_id) | (Fixture.away_team_id == player.team_id),
+        )
+        if season is not None:
+            recent_fix_stmt = recent_fix_stmt.where(Fixture.season_id == season.id)
+        for fix in db.scalars(recent_fix_stmt).all():
+            if fix.gameweek_id is not None:
+                recent_fixtures_by_gw.setdefault(fix.gameweek_id, []).append(fix)
+
     rows: list[PlayerHistoryRow] = []
-    for s in stats:
-        gw = gw_by_id.get(s.gameweek_id)
-        if gw is None:
-            continue
+    recent_stat_ids = {id(s) for s in recent_stats}
+    for s in sorted_stats:
+        gw = gw_by_id[s.gameweek_id]
+        opp_short: Optional[str] = None
+        is_home: Optional[bool] = None
+        if id(s) in recent_stat_ids:
+            gw_fixtures = recent_fixtures_by_gw.get(s.gameweek_id, [])
+            if len(gw_fixtures) == 1:
+                fix = gw_fixtures[0]
+                is_home = fix.home_team_id == player.team_id
+                opp_id = fix.away_team_id if is_home else fix.home_team_id
+                opp_team = teams_by_id.get(opp_id)
+                opp_short = opp_team.short_name if opp_team else None
+
         rows.append(
             PlayerHistoryRow(
                 gameweek=gw.number,
@@ -137,9 +199,10 @@ async def get_player_insights(
                 xa=s.xa,
                 saves=s.saves,
                 clean_sheets=s.clean_sheets,
+                opponent_short=opp_short,
+                is_home=is_home,
             )
         )
-    rows.sort(key=lambda r: r.gameweek)
     recent_rows = rows[-5:]
 
     total_mins = sum(r.minutes or 0 for r in rows)
@@ -158,23 +221,6 @@ async def get_player_insights(
         nxt = db.scalar(nxt_stmt)
         target_gw = nxt.number if nxt else 1
 
-    matchup = None
-    target_gw_obj = next((g for g in gw_by_id.values() if g.number == target_gw), None)
-    if target_gw_obj is not None:
-        fix_stmt = select(Fixture).where(
-            Fixture.gameweek_id == target_gw_obj.id,
-            (Fixture.home_team_id == player.team_id) | (Fixture.away_team_id == player.team_id),
-        )
-        if season is not None:
-            fix_stmt = fix_stmt.where(Fixture.season_id == season.id)
-        fix = db.scalar(fix_stmt)
-        if fix is not None:
-            team_stmt = select(Team)
-            if season is not None:
-                team_stmt = team_stmt.where(Team.season_id == season.id)
-            teams_by_id = {t.id: t for t in db.scalars(team_stmt).all()}
-            matchup = build_matchup_context(player, fix, target_gw, teams_by_id)
-
     latest_ok = db.scalar(
         select(DataSnapshot)
         .where(DataSnapshot.status == "ok")
@@ -184,6 +230,69 @@ async def get_player_insights(
     latest_any = db.scalar(select(DataSnapshot).order_by(desc(DataSnapshot.fetched_at)).limit(1))
     snapshot_stale = latest_any is None or latest_any.status != "ok"
     is_stale = is_stale or snapshot_stale
+
+    matchup = None
+    projection = None
+    target_gw_obj = next((g for g in gw_by_id.values() if g.number == target_gw), None)
+    if target_gw_obj is not None:
+        gw_any_stmt = select(Fixture.id).where(Fixture.gameweek_id == target_gw_obj.id)
+        if season is not None:
+            gw_any_stmt = gw_any_stmt.where(Fixture.season_id == season.id)
+        gw_has_any = db.scalar(gw_any_stmt.limit(1)) is not None
+
+        fix_stmt = select(Fixture).where(
+            Fixture.gameweek_id == target_gw_obj.id,
+            (Fixture.home_team_id == player.team_id) | (Fixture.away_team_id == player.team_id),
+        )
+        if season is not None:
+            fix_stmt = fix_stmt.where(Fixture.season_id == season.id)
+        team_fixtures = sorted(
+            db.scalars(fix_stmt).all(),
+            key=lambda f: (f.kickoff_at is None, f.kickoff_at, f.fpl_id),
+        )
+
+        if team_fixtures:
+            primary_fixture = team_fixtures[0]
+            opp_id = (
+                primary_fixture.away_team_id
+                if primary_fixture.home_team_id == player.team_id
+                else primary_fixture.home_team_id
+            )
+
+            season_fix_stmt = select(Fixture).where(Fixture.finished.is_(True))
+            if season is not None:
+                season_fix_stmt = season_fix_stmt.where(Fixture.season_id == season.id)
+            season_fixtures = list(db.scalars(season_fix_stmt).all())
+
+            team_players_stmt = select(Player).where(Player.team_id.in_([player.team_id, opp_id]))
+            if season is not None:
+                team_players_stmt = team_players_stmt.where(Player.season_id == season.id)
+            team_players_by_team_id: dict[int, list[Player]] = {}
+            for tp in db.scalars(team_players_stmt).all():
+                team_players_by_team_id.setdefault(tp.team_id, []).append(tp)
+
+            matchup = build_matchup_context(
+                player=player,
+                fixture=primary_fixture,
+                gameweek=target_gw,
+                teams_by_id=teams_by_id,
+                season_fixtures=season_fixtures,
+                recent_stats=sorted_stats,
+                gw_by_id=gw_by_id,
+                team_players_by_team_id=team_players_by_team_id,
+                extra_fixtures=team_fixtures[1:],
+            )
+
+        projection = project_player_gameweek(
+            player=player,
+            gameweek=target_gw,
+            team_fixtures=team_fixtures,
+            gw_has_any_fixtures=gw_has_any,
+            data_as_of=latest_ok.fetched_at if latest_ok else None,
+            recent_stats=sorted_stats,
+            teams_by_id=teams_by_id,
+        )
+
     player_out = PlayerOut(
         id=player.id,
         fpl_id=player.fpl_id,
@@ -201,6 +310,11 @@ async def get_player_insights(
         form=player.form,
         total_points=player.total_points,
         minutes=player.minutes,
+        yellow_cards=player.yellow_cards,
+        red_cards=player.red_cards,
+    )
+    discipline_risk = evaluate_yellow_card_risk(
+        player.yellow_cards, target_gw, player.red_cards
     )
     return PlayerInsightsResponse(
         player=player_out,
@@ -209,6 +323,8 @@ async def get_player_insights(
         xa_per_90=xa_per_90,
         avg_minutes_recent=avg_mins,
         matchup_context=matchup,
+        discipline_risk=discipline_risk,
+        projection=projection,
         data_as_of=latest_ok.fetched_at if latest_ok else None,
         is_stale=is_stale,
     )

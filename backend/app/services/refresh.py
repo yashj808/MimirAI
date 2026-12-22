@@ -46,6 +46,13 @@ def _parse_int(value: Any) -> Optional[int]:
         return None
 
 
+def _parse_positive_int(value: Any) -> Optional[int]:
+    parsed = _parse_int(value)
+    if parsed is None or parsed <= 0:
+        return None
+    return parsed
+
+
 def _compute_hash(payload: Any) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -127,10 +134,11 @@ def normalize_and_store_snapshot(
         team.name = str(raw_team["name"])
         team.short_name = str(raw_team["short_name"])
         team.code = _parse_int(raw_team.get("code"))
-        team.strength_attack_home = _parse_int(raw_team.get("strength_attack_home"))
-        team.strength_attack_away = _parse_int(raw_team.get("strength_attack_away"))
-        team.strength_defence_home = _parse_int(raw_team.get("strength_defence_home"))
-        team.strength_defence_away = _parse_int(raw_team.get("strength_defence_away"))
+        team.position = _parse_positive_int(raw_team.get("position"))
+        team.strength_attack_home = _parse_positive_int(raw_team.get("strength_attack_home"))
+        team.strength_attack_away = _parse_positive_int(raw_team.get("strength_attack_away"))
+        team.strength_defence_home = _parse_positive_int(raw_team.get("strength_defence_home"))
+        team.strength_defence_away = _parse_positive_int(raw_team.get("strength_defence_away"))
     db.flush()
 
     # 3. Players
@@ -176,6 +184,15 @@ def normalize_and_store_snapshot(
         player.form = _parse_float(raw_el.get("form"))
         player.total_points = _parse_int(raw_el.get("total_points")) or 0
         player.minutes = _parse_int(raw_el.get("minutes")) or 0
+        player.yellow_cards = _parse_int(raw_el.get("yellow_cards")) or 0
+        player.red_cards = _parse_int(raw_el.get("red_cards")) or 0
+        player.xg = _parse_float(raw_el.get("expected_goals"))
+        player.xa = _parse_float(raw_el.get("expected_assists"))
+        player.xgc = _parse_float(raw_el.get("expected_goals_conceded"))
+        player.penalties_order = _parse_positive_int(raw_el.get("penalties_order"))
+        corners = _parse_positive_int(raw_el.get("corners_and_indirect_freekicks_order"))
+        fks = _parse_positive_int(raw_el.get("direct_freekicks_order"))
+        player.set_piece_order = min([v for v in (corners, fks) if v is not None], default=None)
     db.flush()
 
     # 4. Fixtures
@@ -211,6 +228,12 @@ def normalize_and_store_snapshot(
         fixture.home_difficulty = _parse_int(raw_fix.get("team_h_difficulty"))
         fixture.away_difficulty = _parse_int(raw_fix.get("team_a_difficulty"))
         fixture.finished = bool(raw_fix.get("finished", False))
+        if fixture.finished:
+            fixture.home_score = _parse_int(raw_fix.get("team_h_score"))
+            fixture.away_score = _parse_int(raw_fix.get("team_a_score"))
+        else:
+            fixture.home_score = None
+            fixture.away_score = None
 
     snapshot = DataSnapshot(
         source="bootstrap+fixtures",

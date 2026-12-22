@@ -27,7 +27,7 @@ def get_gameweek_projections(
     gameweek: int = Query(ge=1, le=38),
     db: Session = Depends(get_db),
 ) -> ProjectionsResponse:
-    """Return live explainable expected-points projections for all players in a gameweek."""
+    """Return live expected-points projections for all players in a gameweek."""
     players_by_id, fixtures_by_gw, data_as_of, is_stale = load_planner_context(db)
     teams_by_id = load_teams_by_id(db)
     gw_fixtures = fixtures_by_gw.get(gameweek, [])

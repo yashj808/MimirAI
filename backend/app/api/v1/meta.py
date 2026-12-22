@@ -166,7 +166,7 @@ def get_system_architecture(
             label="Projection & Matchup Service",
             layer="service",
             status="ok",
-            description="Explainable xP model blending expected minutes, shrunk xG/xA per 90, clean-sheet odds, fixture difficulty, and team strength.",
+            description="xP model blending expected minutes, shrunk xG/xA per 90, clean-sheet odds, fixture difficulty, and tactical matchup context.",
             metrics_summary="Outputs: xP, [low, high], drivers, components",
         ),
         ArchitectureNode(
@@ -293,7 +293,7 @@ def get_system_architecture(
             '    FE["React + Vite + Gridline UI"] <--> LS["localStorage (Plans & Custom FDR)"]',
             '    FE -->|REST /api/v1| API["FastAPI Service"]',
             '    API --> Rules["Rules Engine (Quotas, Budget, Chips)"]',
-            '    API --> Proj["Explainable Projection & Matchup Service"]',
+            '    API --> Proj["Projection & Matchup Service"]',
             '    API --> Opt["Full-Season Optimizer (GW1-GW38)"]',
             f'    API --> DB["SQLite ({metrics.players} players, {metrics.fixtures} fixtures)"]',
             '    Refresh["Refresh Worker & Auto-Refresh Loop"] -->|Retries + Backoff| FPL["Public FPL API (Read-Only)"]',

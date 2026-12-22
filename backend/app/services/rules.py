@@ -4,6 +4,7 @@ from typing import Mapping
 from app.config import settings
 from app.db.models import Player
 from app.schemas.plans import TransferMove
+from app.schemas.players import DisciplineRisk
 from app.schemas.squad import SquadPick, SquadState
 
 
@@ -190,3 +191,58 @@ def apply_transfers_for_gameweek(
         free_transfers=next_ft,
     )
     return next_squad, ft_used, hit_cost, []
+
+
+def evaluate_yellow_card_risk(
+    yellow_cards: int,
+    gameweek: int,
+    red_cards: int = 0,
+) -> DisciplineRisk:
+    """
+    Evaluate Premier League / FPL yellow-card accumulation suspension rules:
+    - 5 yellow cards up to and including GW19 -> 1-match ban
+    - 10 yellow cards up to and including GW32 -> 2-match ban
+    - 15 yellow cards up to and including GW38 -> 3-match ban (GW38 rule)
+    """
+    yc = max(0, int(yellow_cards))
+    rc = max(0, int(red_cards))
+    gw = max(1, min(38, int(gameweek)))
+
+    if gw <= 19 and yc <= 5:
+        threshold, cutoff_gw, ban_matches = 5, 19, 1
+    elif gw <= 32 and yc <= 10:
+        threshold, cutoff_gw, ban_matches = 10, 32, 2
+    else:
+        threshold, cutoff_gw, ban_matches = 15, 38, 3
+
+    cards_remaining = max(0, threshold - yc)
+    is_threshold_reached = yc >= threshold
+    is_one_card_away = cards_remaining == 1
+
+    if is_threshold_reached:
+        summary = (
+            f"{yc} yellow cards: reached {threshold}-card threshold "
+            f"({ban_matches}-match ban rule through GW{cutoff_gw})."
+        )
+    elif is_one_card_away:
+        summary = (
+            f"{yc} yellow cards: 1 yellow card away from a {ban_matches}-match "
+            f"suspension (cutoff GW{cutoff_gw})."
+        )
+    else:
+        summary = (
+            f"{yc} yellow cards: {cards_remaining} away from {threshold}-card "
+            f"{ban_matches}-match ban (cutoff GW{cutoff_gw})."
+        )
+
+    return DisciplineRisk(
+        yellow_cards=yc,
+        red_cards=rc,
+        threshold=threshold,
+        cutoff_gameweek=cutoff_gw,
+        cards_remaining=cards_remaining,
+        ban_matches=ban_matches,
+        is_one_card_away=is_one_card_away,
+        is_threshold_reached=is_threshold_reached,
+        summary=summary,
+    )
