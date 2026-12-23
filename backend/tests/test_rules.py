@@ -390,3 +390,102 @@ def test_entry_squad_multi_gw_free_transfer_rollover(
         resp = tc.get("/api/v1/entries/12345/squad")
         assert resp.status_code == 200
         assert resp.json()["squad"]["free_transfers"] == expected_ft
+
+
+def test_yellow_card_suspension_rules_gw19_gw32_gw38() -> None:
+    from types import SimpleNamespace
+    from app.services.projection import project_player_gameweek
+    from app.services.rules import evaluate_yellow_card_risk
+
+    # 4 yellow cards before GW19 -> 1 card away from 1-match ban
+    r_gw18 = evaluate_yellow_card_risk(yellow_cards=4, gameweek=18)
+    assert r_gw18.threshold == 5
+    assert r_gw18.cutoff_gameweek == 19
+    assert r_gw18.ban_matches == 1
+    assert r_gw18.cards_remaining == 1
+    assert r_gw18.is_one_card_away is True
+    assert r_gw18.is_threshold_reached is False
+
+    # 5 yellow cards in GW19 -> 1-match ban threshold reached
+    r_gw19_ban = evaluate_yellow_card_risk(yellow_cards=5, gameweek=19)
+    assert r_gw19_ban.threshold == 5
+    assert r_gw19_ban.is_threshold_reached is True
+    assert r_gw19_ban.ban_matches == 1
+
+    # After GW19 (GW20) -> 5-card amnesty passed; now tracks 10-card GW32 rule
+    r_gw20 = evaluate_yellow_card_risk(yellow_cards=4, gameweek=20)
+    assert r_gw20.threshold == 10
+    assert r_gw20.cutoff_gameweek == 32
+    assert r_gw20.ban_matches == 2
+    assert r_gw20.cards_remaining == 6
+    assert r_gw20.is_one_card_away is False
+
+    # 9 yellow cards in GW32 -> 1 card away from 2-match ban
+    r_gw32 = evaluate_yellow_card_risk(yellow_cards=9, gameweek=32)
+    assert r_gw32.threshold == 10
+    assert r_gw32.cutoff_gameweek == 32
+    assert r_gw32.ban_matches == 2
+    assert r_gw32.is_one_card_away is True
+
+    # After GW32 (GW33) -> 10-card amnesty passed; now tracks 15-card GW38 rule
+    r_gw33 = evaluate_yellow_card_risk(yellow_cards=9, gameweek=33)
+    assert r_gw33.threshold == 15
+    assert r_gw33.cutoff_gameweek == 38
+    assert r_gw33.ban_matches == 3
+    assert r_gw33.cards_remaining == 6
+    assert r_gw33.is_one_card_away is False
+
+    # 14 yellow cards in GW38 -> 1 card away from 3-match ban (GW38 rule)
+    r_gw38_risk = evaluate_yellow_card_risk(yellow_cards=14, gameweek=38)
+    assert r_gw38_risk.threshold == 15
+    assert r_gw38_risk.cutoff_gameweek == 38
+    assert r_gw38_risk.ban_matches == 3
+    assert r_gw38_risk.is_one_card_away is True
+
+    # 15 yellow cards in GW38 -> threshold reached
+    r_gw38_ban = evaluate_yellow_card_risk(yellow_cards=15, gameweek=38)
+    assert r_gw38_ban.is_threshold_reached is True
+    assert r_gw38_ban.ban_matches == 3
+
+    # Projection surfaces suspension risk driver when 1 yellow card away
+    risky_player = SimpleNamespace(
+        id=99,
+        team_id=1,
+        position="MID",
+        price=70,
+        availability="a",
+        chance_of_playing_next_round=100,
+        form=5.0,
+        minutes=900,
+        yellow_cards=4,
+        red_cards=0,
+    )
+    proj = project_player_gameweek(
+        player=risky_player,  # type: ignore[arg-type]
+        gameweek=18,
+        team_fixtures=[],
+        gw_has_any_fixtures=False,
+    )
+    assert any("Suspension risk: 4 YC" in d and "GW19" in d for d in proj.drivers)
+
+    # Suspended player (availability='s') projects 0 xP with 'Suspended' driver
+    suspended_player = SimpleNamespace(
+        id=100,
+        team_id=1,
+        position="MID",
+        price=70,
+        availability="s",
+        chance_of_playing_next_round=0,
+        form=5.0,
+        minutes=900,
+        yellow_cards=5,
+        red_cards=0,
+    )
+    proj_s = project_player_gameweek(
+        player=suspended_player,  # type: ignore[arg-type]
+        gameweek=19,
+        team_fixtures=[],
+        gw_has_any_fixtures=False,
+    )
+    assert proj_s.expected_points == 0.0
+    assert proj_s.drivers == ["Suspended"]
