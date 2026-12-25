@@ -14,14 +14,21 @@ htmlcov/
 
 # Local databases & raw debug payloads
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
+*.sqlite-shm
+*.sqlite-wal
 *.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
 *.log
 
 # Environment & secrets
 .env
 .env.*
 !.env.example
+!backend/.env.example
 
 # Node & Frontend build artifacts
 node_modules/
