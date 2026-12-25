@@ -22,7 +22,8 @@ It imports a public FPL squad (read-only by Team ID) or accepts manual squad ent
 
 - `backend/` — FastAPI service, SQLAlchemy SQLite models, FPL API adapter, rules engine (quotas, budget, chips, yellow-card suspension thresholds), projection & matchup service, full-season optimizer, transfer recommender, and historical backtest.
 - `frontend/` — React + TypeScript + Vite client styled with **Tailwind CSS v4**, **shadcn/ui**, and **Watermelon Gridline Dashboard** (`DashboardShell`, dark mode default), featuring `HomeView`, `VisualPitch`, `ChipsBar`, `FixtureTicker`, `DraftsModal`, `DecisionWorkspace`, `RecommenderPage`, `FixturesPage`, `PlayersPage`, `FreshnessBanner`, `SquadSetup`, `CustomFdrModal`, `PlannerControls` (GW1–GW38), `PlanComparison` (Recharts), and `PlayerExplainDrawer`.
-- `docs/` — Architecture documentation ([ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+- `docs/` — Architecture, security, engineering, deployment, dependency, testing, threat model, incident response, and production readiness documentation ([ARCHITECTURE.md](docs/ARCHITECTURE.md), [SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md), [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md), [PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md)).
+- `.env.example` / `backend/.env.example` — Environment configuration templates (copy to `backend/.env` for local or production overrides; never commit `.env` files).
 
 ---
 
