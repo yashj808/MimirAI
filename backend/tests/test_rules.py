@@ -489,3 +489,89 @@ def test_yellow_card_suspension_rules_gw19_gw32_gw38() -> None:
     )
     assert proj_s.expected_points == 0.0
     assert proj_s.drivers == ["Suspended"]
+
+
+def test_entry_fpl_id_7day_cache_neutral_startup_and_next_gw_resume(db_session: Session) -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.db.models import EntrySquadCache
+
+    _seed_entry_pool(db_session, include_gw=True)
+    # Add next gameweek (GW4) alongside current GW3
+    season = db_session.query(Season).filter_by(name=settings.season_name).one()
+    db_session.add(Gameweek(season_id=season.id, number=4, name="Gameweek 4", is_next=True))
+    db_session.commit()
+
+    picks_payload = _make_picks_payload()
+    upstream_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal upstream_calls
+        if request.url.path.endswith("/entry/55555/"):
+            upstream_calls += 1
+            return httpx.Response(200, json={"id": 55555, "name": "Cached FC", "current_event": 3})
+        if request.url.path.endswith("/entry/55555/history/"):
+            return httpx.Response(200, json={"current": [{"event": 1}, {"event": 2, "event_transfers": 0}], "chips": []})
+        if request.url.path.endswith("/entry/55555/event/3/picks/"):
+            return httpx.Response(200, json=picks_payload)
+        return httpx.Response(404)
+
+    mock_client = FPLClient(
+        base_url="https://example.test/api",
+        max_retries=0,
+        backoff_seconds=0.0,
+        transport=httpx.MockTransport(handler),
+    )
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_fpl_client] = lambda: mock_client
+
+    with TestClient(app) as tc:
+        # 1. Neutral starting point when no fpl_id is cached
+        active0 = tc.get("/api/v1/entries/active")
+        assert active0.status_code == 200
+        body0 = active0.json()
+        assert body0["has_active_entry"] is False
+        assert body0["entry"] is None
+        assert body0["start_gameweek"] == 4
+
+        # 2. Import fpl_id -> fetched from upstream & cached for 7 days
+        imp1 = tc.get("/api/v1/entries/55555/squad")
+        assert imp1.status_code == 200
+        assert upstream_calls == 1
+
+        # 3. Second request hits 7-day SQLite cache without calling upstream again
+        imp2 = tc.get("/api/v1/entries/55555/squad")
+        assert imp2.status_code == 200
+        assert imp2.json()["entry_name"] == "Cached FC"
+        assert upstream_calls == 1
+
+        # 4. Active entry endpoint resumes at next gameweek (GW4)
+        active1 = tc.get("/api/v1/entries/active")
+        assert active1.status_code == 200
+        body1 = active1.json()
+        assert body1["has_active_entry"] is True
+        assert body1["start_gameweek"] == 4
+        assert body1["entry"]["entry_id"] == 55555
+        assert body1["entry"]["entry_name"] == "Cached FC"
+        assert body1["expires_at"] is not None
+
+        # 5. Simulate 7-day expiration -> cache automatically cleared & returns neutral
+        cached_row = db_session.query(EntrySquadCache).filter_by(entry_id=55555).one()
+        cached_row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db_session.commit()
+
+        active2 = tc.get("/api/v1/entries/active")
+        assert active2.status_code == 200
+        body2 = active2.json()
+        assert body2["has_active_entry"] is False
+        assert body2["entry"] is None
+        assert db_session.query(EntrySquadCache).count() == 0
+
+        # 6. Re-import and explicitly clear via DELETE /api/v1/entries/active
+        imp3 = tc.get("/api/v1/entries/55555/squad")
+        assert imp3.status_code == 200
+        assert upstream_calls == 2
+        cleared = tc.delete("/api/v1/entries/active")
+        assert cleared.status_code == 200
+        assert cleared.json()["cleared"] == 1
+        assert tc.get("/api/v1/entries/active").json()["has_active_entry"] is False

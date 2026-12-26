@@ -388,3 +388,58 @@ def test_teams_by_id_matchup_consistency_across_projections_and_optimizer(
     )
     assert opt_p15_proj["expected_points"] == p15_proj["expected_points"]
     assert opt_p15_proj["drivers"] == p15_proj["drivers"]
+
+
+def test_plan_requests_reject_out_of_range_chip_gameweeks(
+    client: TestClient, db_session: Session
+) -> None:
+    players, _ = _seed_full_pool(db_session)
+    squad = _build_squad_from_players(players)
+
+    for bad_gw in ("0", "39", "-1"):
+        eval_resp = client.post(
+            "/api/v1/plans/evaluate",
+            json={
+                "squad": squad.model_dump(),
+                "start_gameweek": 3,
+                "end_gameweek": 5,
+                "transfers": [],
+                "chips": {bad_gw: "wildcard"},
+            },
+        )
+        assert eval_resp.status_code == 422
+
+        opt_resp = client.post(
+            "/api/v1/plans/optimize",
+            json={
+                "squad": squad.model_dump(),
+                "start_gameweek": 3,
+                "end_gameweek": 5,
+                "chips": {bad_gw: "triple_captain"},
+            },
+        )
+        assert opt_resp.status_code == 422
+
+        rec_resp = client.post(
+            "/api/v1/plans/recommend",
+            json={
+                "squad": squad.model_dump(),
+                "start_gameweek": 3,
+                "horizon_gws": 3,
+                "chips": {bad_gw: "bench_boost"},
+            },
+        )
+        assert rec_resp.status_code == 422
+
+    # Valid boundary gameweeks (1 and 38) remain accepted
+    valid_resp = client.post(
+        "/api/v1/plans/evaluate",
+        json={
+            "squad": squad.model_dump(),
+            "start_gameweek": 3,
+            "end_gameweek": 5,
+            "transfers": [],
+            "chips": {"1": "wildcard", "38": "bench_boost"},
+        },
+    )
+    assert valid_resp.status_code == 200
