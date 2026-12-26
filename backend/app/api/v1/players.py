@@ -21,6 +21,7 @@ from app.services.refresh import ingest_player_history
 from app.services.rules import evaluate_yellow_card_risk
 
 router = APIRouter()
+_SQLITE_MAX_INT = 9_223_372_036_854_775_807
 
 
 def get_players_fpl_client() -> FPLClient:
@@ -99,6 +100,8 @@ async def get_player_insights(
     fpl_client: FPLClient = Depends(get_players_fpl_client),
 ) -> PlayerInsightsResponse:
     """Return recent GW history (xG/xA/minutes) and matchup context for a player."""
+    if player_id <= 0 or player_id > _SQLITE_MAX_INT:
+        raise HTTPException(status_code=404, detail=f"Player {player_id} not found.")
     season = db.scalar(select(Season).where(Season.name == settings.season_name))
     player_stmt = select(Player).options(joinedload(Player.team)).where(Player.id == player_id)
     if season is not None:

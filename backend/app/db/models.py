@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -135,3 +135,20 @@ class DataSnapshot(Base):
     parser_version: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)  # ok, error, stale
     error_message: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+
+
+class EntrySquadCache(Base):
+    __tablename__ = "entry_squad_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    season_id: Mapped[Optional[int]] = mapped_column(ForeignKey("seasons.id"), nullable=True, index=True)
+    session_key: Mapped[str] = mapped_column(String(64), default="default", nullable=False, index=True)
+    entry_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    entry_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    gameweek: Mapped[int] = mapped_column(Integer, nullable=False)
+    squad_json: Mapped[str] = mapped_column(Text, nullable=False)
+    used_chips_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    cached_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+    __table_args__ = (UniqueConstraint("session_key", "entry_id", name="uq_entry_cache_session_entry"),)

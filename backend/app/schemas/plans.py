@@ -1,12 +1,19 @@
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.squad import SquadState
 
 ChipType = Literal["wildcard", "free_hit", "triple_captain", "bench_boost"]
 RiskProfile = Literal["safe", "balanced", "differential"]
+
+
+def _validate_chip_gameweeks(chips: dict[int, ChipType]) -> dict[int, ChipType]:
+    for gw in chips:
+        if gw < 1 or gw > 38:
+            raise ValueError(f"Chip gameweek {gw} must be between 1 and 38.")
+    return chips
 
 
 class TransferMove(BaseModel):
@@ -48,6 +55,11 @@ class PlanEvaluateRequest(BaseModel):
     transfers: list[TransferMove] = Field(default_factory=list)
     chips: dict[int, ChipType] = Field(default_factory=dict)
 
+    @field_validator("chips")
+    @classmethod
+    def validate_chip_gameweeks(cls, value: dict[int, ChipType]) -> dict[int, ChipType]:
+        return _validate_chip_gameweeks(value)
+
 
 class ProjectionsResponse(BaseModel):
     gameweek: int = Field(ge=1, le=38)
@@ -80,6 +92,11 @@ class PlanOptimizeRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
     chips: dict[int, ChipType] = Field(default_factory=dict)
 
+    @field_validator("chips")
+    @classmethod
+    def validate_chip_gameweeks(cls, value: dict[int, ChipType]) -> dict[int, ChipType]:
+        return _validate_chip_gameweeks(value)
+
 
 class CandidatePlan(BaseModel):
     rank: int
@@ -111,6 +128,11 @@ class TransferRecommendRequest(BaseModel):
     locked_player_ids: list[int] = Field(default_factory=list)
     excluded_player_ids: list[int] = Field(default_factory=list)
     chips: dict[int, ChipType] = Field(default_factory=dict)
+
+    @field_validator("chips")
+    @classmethod
+    def validate_chip_gameweeks(cls, value: dict[int, ChipType]) -> dict[int, ChipType]:
+        return _validate_chip_gameweeks(value)
 
 
 class PlayerDeltaSummary(BaseModel):

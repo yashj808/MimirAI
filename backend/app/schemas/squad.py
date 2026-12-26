@@ -37,3 +37,10 @@ class EntrySquadResponse(BaseModel):
     disclaimer: str = (
         "Public FPL team data is read-only. Projections are estimates, not official FPL advice."
     )
+
+
+class ActiveEntryResponse(BaseModel):
+    has_active_entry: bool
+    start_gameweek: int
+    entry: Optional[EntrySquadResponse] = None
+    expires_at: Optional[datetime] = None

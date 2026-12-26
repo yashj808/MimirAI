@@ -1,19 +1,34 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import desc, select, text
 from sqlalchemy.orm import Session
 
 from app.api.dev_architecture import dev_router
 from app.api.v1 import api_router
+from app.api.v1.entries import purge_expired_entry_cache
 from app.config import settings
 from app.db.models import DataSnapshot
 from app.db.session import SessionLocal, get_db, init_db
 from app.schemas.meta import HealthResponse
+from app.security import (
+    RateLimitMiddleware,
+    RequestSizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+    SlidingWindowRateLimiter,
+)
 from app.services.refresh import refresh_fpl_data
+
+logging.basicConfig(
+    level=getattr(logging, settings.log_level.upper(), logging.INFO),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("mimirai.api")
 
 
 async def _background_refresh_loop() -> None:
@@ -22,6 +37,7 @@ async def _background_refresh_loop() -> None:
     while True:
         try:
             with SessionLocal() as db:
+                purge_expired_entry_cache(db)
                 latest_ok = db.scalar(
                     select(DataSnapshot)
                     .where(DataSnapshot.status == "ok")
@@ -38,7 +54,7 @@ async def _background_refresh_loop() -> None:
                 if needs_refresh:
                     await refresh_fpl_data(db)
         except Exception:
-            pass
+            logger.exception("Background FPL refresh loop encountered an error")
         await asyncio.sleep(interval)
 
 
@@ -58,15 +74,49 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+    docs_enabled = settings.dev_endpoints_enabled
+    app = FastAPI(
+        title=settings.app_name,
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+    )
 
+    allow_all_origins = any(origin.strip() == "*" for origin in settings.cors_origins)
+    if settings.is_production and allow_all_origins:
+        raise ValueError(
+            "Wildcard '*' in cors_origins is not allowed in production because credentialed cookies require explicit origins."
+        )
+    # Starlette executes middleware LIFO: register inner limiters first, security & CORS outermost
+    app.add_middleware(
+        RateLimitMiddleware,
+        limiter=SlidingWindowRateLimiter(
+            max_requests=settings.rate_limit_per_minute,
+            window_seconds=60,
+        ),
+    )
+    app.add_middleware(
+        RequestSizeLimitMiddleware,
+        max_bytes=settings.max_request_body_bytes,
+    )
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=not allow_all_origins,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept"],
     )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error."},
+        )
 
     @app.get("/health", response_model=HealthResponse, tags=["health"])
     def health(db: Session = Depends(get_db)) -> HealthResponse:
@@ -78,7 +128,8 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(api_router, prefix=settings.api_v1_prefix)
-    app.include_router(dev_router)
+    if docs_enabled:
+        app.include_router(dev_router)
     return app
 
 

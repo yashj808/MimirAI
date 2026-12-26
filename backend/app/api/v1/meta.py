@@ -1,4 +1,6 @@
-from datetime import datetime, timezone
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -27,7 +29,9 @@ from app.schemas.meta import (
 )
 from app.services.refresh import refresh_fpl_data
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+_refresh_lock = asyncio.Lock()
 
 
 def get_meta_fpl_client() -> FPLClient:
@@ -64,7 +68,11 @@ def get_meta(db: Session = Depends(get_db)) -> MetaResponse:
     stale_reason = None
     if latest_any and latest_any.status != "ok":
         is_stale = True
-        stale_reason = latest_any.error_message or "Latest upstream refresh failed; serving cached data."
+        stale_reason = (
+            "Latest upstream refresh failed; serving cached data."
+            if settings.is_production
+            else (latest_any.error_message or "Latest upstream refresh failed; serving cached data.")
+        )
     elif latest_ok is None:
         is_stale = True
         stale_reason = "No upstream snapshot ingested yet."
@@ -87,8 +95,22 @@ def get_meta(db: Session = Depends(get_db)) -> MetaResponse:
 
 @router.post("/meta/refresh", response_model=MetaResponse)
 async def trigger_refresh(db: Session = Depends(get_db)) -> MetaResponse:
-    """Trigger an upstream FPL refresh; falls back to cached snapshot on failure."""
-    await refresh_fpl_data(db)
+    """Trigger an upstream FPL refresh (with singleflight lock & cooldown); falls back to cache on failure."""
+    async with _refresh_lock:
+        if settings.refresh_cooldown_seconds > 0 and settings.rate_limit_enabled:
+            latest_ok = db.scalar(
+                select(DataSnapshot)
+                .where(DataSnapshot.status == "ok")
+                .order_by(desc(DataSnapshot.fetched_at))
+                .limit(1)
+            )
+            if latest_ok is not None:
+                fetched = latest_ok.fetched_at
+                if fetched.tzinfo is None:
+                    fetched = fetched.replace(tzinfo=timezone.utc)
+                if (datetime.now(timezone.utc) - fetched) < timedelta(seconds=settings.refresh_cooldown_seconds):
+                    return get_meta(db)
+        await refresh_fpl_data(db)
     return get_meta(db)
 
 
@@ -115,6 +137,8 @@ def get_system_architecture(
     db: Session = Depends(get_db),
 ) -> SystemArchitectureResponse:
     """Developer observability endpoint returning live system topology, DB counts, routes, and Mermaid diagram."""
+    if not settings.dev_endpoints_enabled:
+        raise HTTPException(status_code=404, detail="Not found.")
     meta = get_meta(db)
     metrics = DatabaseMetrics(
         seasons=db.scalar(select(func.count()).select_from(Season)) or 0,
@@ -339,9 +363,10 @@ async def get_live_gameweek(
     try:
         payload = await fpl_client.fetch_event_live(target_gw)
     except FPLAdapterError as exc:
+        logger.warning("Live gameweek feed failed for gw=%s: %s", target_gw, exc)
         raise HTTPException(
             status_code=502,
-            detail=f"Live gameweek feed unavailable for GW{target_gw}: {exc}",
+            detail=f"Live gameweek feed temporarily unavailable for GW{target_gw}.",
         ) from exc
 
     elements = [
