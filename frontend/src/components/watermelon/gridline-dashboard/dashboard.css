@@ -1,0 +1,88 @@
+.gridline-dashboard,
+body:has(.gridline-dashboard) [data-slot="drawer-content"],
+body:has(.gridline-dashboard) [data-slot="dropdown-menu-content"],
+body:has(.gridline-dashboard) [data-slot="sheet-content"],
+body:has(.gridline-dashboard) [data-slot="tooltip-content"] {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: #0ab1ba;
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: #0ab1ba;
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: #0ab1ba;
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: #0ab1ba;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.gridline-dashboard.dark,
+.dark .gridline-dashboard,
+.dark body:has(.gridline-dashboard) [data-slot="drawer-content"],
+.dark body:has(.gridline-dashboard) [data-slot="dropdown-menu-content"],
+.dark body:has(.gridline-dashboard) [data-slot="sheet-content"],
+.dark body:has(.gridline-dashboard) [data-slot="tooltip-content"] {
+  --background: #0f1419;
+  --foreground: #dee3ea;
+  --card: #1a222c;
+  --card-foreground: #dee3ea;
+  --popover: #1b2025;
+  --popover-foreground: #dee3ea;
+  --primary: #0ab1ba;
+  --primary-foreground: #0f1419;
+  --secondary: #252a30;
+  --secondary-foreground: #dee3ea;
+  --muted: #1f2935;
+  --muted-foreground: #9fb0b5;
+  --accent: #252a30;
+  --accent-foreground: #dee3ea;
+  --destructive: #f43f5e;
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.1);
+  --ring: #0ab1ba;
+  --sidebar: #141a21;
+  --sidebar-foreground: #dee3ea;
+  --sidebar-primary: #0ab1ba;
+  --sidebar-primary-foreground: #0f1419;
+  --sidebar-accent: #1f2935;
+  --sidebar-accent-foreground: #dee3ea;
+  --sidebar-border: rgba(255, 255, 255, 0.07);
+  --sidebar-ring: #0ab1ba;
+}
+
+body:has(.gridline-dashboard) [data-slot="tooltip-content"] {
+  background-color: var(--foreground) !important;
+  color: var(--background) !important;
+}
+
+body:has(.gridline-dashboard) [data-slot="tooltip-content"] > svg {
+  background-color: var(--foreground) !important;
+  fill: var(--foreground) !important;
+}
+
+.gridline-dashboard * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.gridline-dashboard *::-webkit-scrollbar {
+  display: none;
+}
