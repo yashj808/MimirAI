@@ -777,6 +777,17 @@ describe("Gate 2 Challenger Probes: Save Draft edge cases & invariants", () => {
       expect(screen.getByText("Header FC")).toBeInTheDocument();
     });
 
+    // Landing/refresh starts OUT of the persisted active draft
+    expect(screen.queryByText("Draft: Slot One")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Update Draft/i })).not.toBeInTheDocument();
+
+    // Explicitly load Slot One before editing & testing Update Draft at 2/2 slots
+    fireEvent.click(screen.getByRole("button", { name: /Drafts \(2\/2\)/i }));
+    const initialModal = screen.getByRole("dialog", { name: "Saved Drafts" });
+    const initialSlotOne = within(initialModal).getByRole("article", { name: "Draft Slot One" });
+    fireEvent.click(within(initialSlotOne).getByRole("button", { name: "Load" }));
+    expect(screen.getByText("Draft: Slot One")).toBeInTheDocument();
+
     // Edit active planner so Update Draft appears at 2/2 slots
     fireEvent.click(screen.getByRole("button", { name: /Wildcard/i }));
     expect(screen.getByText("Unsaved edits")).toBeInTheDocument();

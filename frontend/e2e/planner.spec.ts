@@ -29,12 +29,16 @@ test("end-to-end Homescreen import, 404 error, sidebar routes (/fixtures, /playe
   page,
 }) => {
   const unexpectedErrors: string[] = [];
+  let allowExpected404Console = false;
   page.on("pageerror", (err) => unexpectedErrors.push(`pageerror: ${err.message}`));
   page.on("requestfailed", (req) => {
     unexpectedErrors.push(`requestfailed: ${req.url()} ${req.failure()?.errorText ?? ""}`);
   });
   page.on("console", (msg) => {
-    if (msg.type() === "error" && msg.text().includes("ECONNREFUSED")) {
+    if (msg.type() === "error") {
+      if (allowExpected404Console && msg.text().includes("status of 404 (Not Found)")) {
+        return;
+      }
       unexpectedErrors.push(`console: ${msg.text()}`);
     }
   });
@@ -71,11 +75,55 @@ test("end-to-end Homescreen import, 404 error, sidebar routes (/fixtures, /playe
       json: { players: MOCK_PLAYERS, count: MOCK_PLAYERS.length, data_as_of: "2026-12-17T08:00:00Z", is_stale: false },
     })
   );
-  await page.route("**/api/v1/fixtures", (route) =>
-    route.fulfill({
-      json: { fixtures: MOCK_FIXTURES, start_gameweek: 3, end_gameweek: 38, data_as_of: "2026-12-17T08:00:00Z", is_stale: false },
-    })
-  );
+  await page.route("**/api/v1/fixtures", (route) => {
+    const now = Date.now();
+    const DAY_MS = 86_400_000;
+    const HOUR_MS = 3_600_000;
+    const MIN_MS = 60_000;
+
+    const mockGameweeks = Array.from({ length: 38 }, (_, idx) => {
+      const num = idx + 1;
+      let deadline_at: string | null;
+      if (num <= 2) {
+        deadline_at = new Date(now - (3 - num) * 7 * DAY_MS).toISOString();
+      } else if (num === 3) {
+        // 2d 5h (+30m buffer so countdown stays 2d 5h during test run)
+        deadline_at = new Date(now + 2 * DAY_MS + 5 * HOUR_MS + 30 * MIN_MS).toISOString();
+      } else if (num === 4) {
+        // 5h (+30m buffer)
+        deadline_at = new Date(now + 5 * HOUR_MS + 30 * MIN_MS).toISOString();
+      } else if (num === 5) {
+        // Past deadline -> Closed
+        deadline_at = new Date(now - HOUR_MS).toISOString();
+      } else if (num === 38) {
+        // Unknown deadline -> "—"
+        deadline_at = null;
+      } else {
+        deadline_at = new Date(now + num * 7 * DAY_MS).toISOString();
+      }
+
+      return {
+        number: num,
+        name: `Gameweek ${num}`,
+        deadline_at,
+        status: num < 3 ? "finished" : "upcoming",
+        is_current: num === 2,
+        is_next: num === 3,
+        finished: num < 3,
+      };
+    });
+
+    return route.fulfill({
+      json: {
+        fixtures: MOCK_FIXTURES,
+        gameweeks: mockGameweeks,
+        start_gameweek: 3,
+        end_gameweek: 38,
+        data_as_of: "2026-12-17T08:00:00Z",
+        is_stale: false,
+      },
+    });
+  });
   await page.route("**/api/v1/projections**", (route) =>
     route.fulfill({
       json: {
@@ -210,8 +258,8 @@ test("end-to-end Homescreen import, 404 error, sidebar routes (/fixtures, /playe
             position_in_squad: idx + 1,
             is_captain: p.id === 14,
             is_vice_captain: p.id === 9,
-            purchase_price: p.price,
-            selling_price: p.price,
+            purchase_price: p.id === 8 ? 90 : p.price,
+            selling_price: p.id === 8 ? 95 : p.price,
           })),
         },
         data_as_of: "2026-12-17T08:00:00Z",
@@ -261,13 +309,57 @@ test("end-to-end Homescreen import, 404 error, sidebar routes (/fixtures, /playe
     })
   );
 
+  const assertFreshnessAndThemeClean = async (expectedDark: boolean) => {
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.classList.contains("dark"))
+      )
+      .toBe(expectedDark);
+
+    const freshnessBanner = page.getByLabel("Data freshness");
+    await expect(freshnessBanner).toBeVisible();
+    await expect(freshnessBanner.getByText("Data Fresh")).toBeVisible();
+    await expect(freshnessBanner.getByText(/Synced/i)).toBeVisible();
+    await expect(freshnessBanner.getByText(/No snapshot/i)).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /Refresh FPL Data/i })
+    ).toHaveCount(0);
+    await expect(freshnessBanner.getByRole("button")).toHaveCount(0);
+    await expect(freshnessBanner).not.toContainText(/deadline/i);
+
+    const bannerBox = await freshnessBanner.evaluate((el) => ({
+      ok: el.scrollWidth <= el.clientWidth,
+    }));
+    expect(bannerBox.ok).toBe(true);
+
+    const explainableCheck = await page.evaluate(() => {
+      const text = document.body.textContent ?? "";
+      const ariaValues = Array.from(document.querySelectorAll("[aria-label]")).map(
+        (node) => node.getAttribute("aria-label") ?? ""
+      );
+      return {
+        hasInText: /explainable/i.test(text),
+        hasInAria: ariaValues.some((val) => /explainable/i.test(val)),
+      };
+    });
+    expect(explainableCheck).toEqual({ hasInText: false, hasInAria: false });
+  };
+
   await page.goto("/");
-  await expect(page.getByText("Data Fresh")).toBeVisible();
+  await assertFreshnessAndThemeClean(true);
+
+  // Also verify freshness banner & zero explainable copy in light mode on /
+  await page.getByRole("switch", { name: "Switch to light mode" }).click();
+  await assertFreshnessAndThemeClean(false);
+  await page.getByRole("switch", { name: "Switch to dark mode" }).click();
+  await assertFreshnessAndThemeClean(true);
 
   // 1. Homescreen 404 error handling without crash
+  allowExpected404Console = true;
   await page.getByLabel("FPL Team ID").fill("999999999");
   await page.getByRole("button", { name: "Import Squad" }).click();
   await expect(page.getByRole("alert")).toContainText("FPL entry 999999999 not found");
+  allowExpected404Console = false;
 
   // 2. Valid fpl_id (123456) import
   await page.getByLabel("FPL Team ID").fill("123456");
@@ -275,6 +367,66 @@ test("end-to-end Homescreen import, 404 error, sidebar routes (/fixtures, /playe
 
   await expect(page.getByText("Mimir Test XI")).toBeVisible();
   await expect(page.getByText("#123456")).toBeVisible();
+
+  // 2b. Verify Pitch KPI strip (Deadline countdown across GW1-GW38 & Bank recalculation) in Dark and Light modes
+  const assertPitchKpisInTheme = async (expectedDark: boolean) => {
+    await assertFreshnessAndThemeClean(expectedDark);
+
+    const pitch = page.getByLabel("Interactive Pitch");
+    await expect(pitch).toBeVisible();
+    await expect(pitch.getByText("Transfers", { exact: true })).toBeVisible();
+    await expect(pitch.getByText("Deadline", { exact: true })).toBeVisible();
+    await expect(pitch.getByText("Bank", { exact: true })).toBeVisible();
+    await expect(pitch.getByText("GW3 xP", { exact: true })).toBeVisible();
+    await expect(pitch.getByText("Cost", { exact: true })).toHaveCount(0);
+
+    const deadlineCard = pitch.getByText("Deadline", { exact: true }).locator("..");
+    const bankCard = pitch.getByText("Bank", { exact: true }).locator("..");
+    const gwSelect = pitch.getByLabel("Select gameweek");
+
+    // Deadline states across GW3 (2d 5h), GW4 (5h), GW5 (Closed), and GW38 (—)
+    await expect(deadlineCard).toContainText("2d 5h");
+    await gwSelect.selectOption("4");
+    await expect(deadlineCard).toContainText("5h");
+    await gwSelect.selectOption("5");
+    await expect(deadlineCard).toContainText("Closed");
+    await gwSelect.selectOption("38");
+    await expect(deadlineCard).toContainText("—");
+    await gwSelect.selectOption("3");
+    await expect(deadlineCard).toContainText("2d 5h");
+
+    // Bank recalculation on transfer-out selection, deselection, and switching players
+    await expect(bankCard).toContainText("£1.5m");
+    await pitch.getByRole("button", { name: "Transfer out Saka" }).click();
+    await expect(bankCard).toContainText("£11.0m");
+    await pitch.getByRole("button", { name: "Transfer out Saka" }).click();
+    await expect(bankCard).toContainText("£1.5m");
+
+    await pitch.getByRole("button", { name: "Transfer out Saka" }).click();
+    await expect(bankCard).toContainText("£11.0m");
+    await pitch.getByRole("button", { name: "Transfer out Salah" }).click();
+    await expect(bankCard).toContainText("£14.5m");
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(bankCard).toContainText("£1.5m");
+
+    // GameweekSummary hit-cost column remains intact (open GW Summary tab, verify, then return to Players)
+    await page.getByRole("button", { name: "GW Summary" }).click();
+    const gwSummary = page.getByLabel("GW Summary");
+    await expect(gwSummary.getByRole("columnheader", { name: "Hit" })).toBeVisible();
+    await expect(gwSummary.getByRole("row").nth(1)).toContainText("0");
+    await page.getByRole("button", { name: "Players", exact: true }).click();
+
+    const noHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    );
+    expect(noHorizontalOverflow).toBe(true);
+  };
+
+  await assertPitchKpisInTheme(true);
+  await page.getByRole("switch", { name: "Switch to light mode" }).click();
+  await assertPitchKpisInTheme(false);
+  await page.getByRole("switch", { name: "Switch to dark mode" }).click();
+  await assertFreshnessAndThemeClean(true);
 
   // 3. Cycle card stat (£ -> xP)
   await page.getByRole("button", { name: "Stat: £" }).click();

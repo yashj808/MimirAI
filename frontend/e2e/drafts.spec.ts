@@ -371,7 +371,7 @@ test("Save Draft lifecycle: 2-draft cap, GW38 isolation, no auto-save, global FD
   await workspace.getByRole("button", { name: "Watchlist Odegaard" }).click();
   await expect(workspace.getByRole("button", { name: "Watchlist (1)" })).toBeVisible();
 
-  // --- Load Draft 1, reload page, verify Draft 1 active across GW38, Draft 2 intact, globals preserved ---
+  // --- Load Draft 1, reload page -> exits draft cleanly to live squad, Draft 1 & 2 intact, globals preserved ---
   await page.getByRole("button", { name: "Drafts (2/2)" }).click();
   await draft1Card.getByRole("button", { name: "Load" }).click();
   await expect(modal).toBeHidden();
@@ -380,17 +380,27 @@ test("Save Draft lifecycle: 2-draft cap, GW38 isolation, no auto-save, global FD
 
   await page.reload();
   await expect(page.getByText("Data Fresh")).toBeVisible();
-  await expect(page.getByText("Draft: GW38 Attack")).toBeVisible();
+  await expect(page.getByText("Draft: GW38 Attack")).toHaveCount(0);
   await expect(page.getByText("Unsaved edits")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Update Draft" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Drafts (2/2)" })).toBeVisible();
+  // Clean live squad restored (Watkins on pitch, Triple Captain inactive)
+  await expect(pitch.getByRole("button", { name: "Inspect Watkins" })).toBeVisible();
+  await expect(chipsBar.getByRole("button", { name: /Triple Captain/i })).not.toContainText(
+    "Active"
+  );
 
-  // Verify global settings stayed preserved after loading Draft 1 and reloading
+  // Verify global settings stayed preserved after page reload
   await expect(page.getByText("Custom FDR (attack)")).toBeVisible();
   await expect(workspace.getByRole("button", { name: "Watchlist (1)" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: /Customise FDR \(attack\)/i })
   ).toBeVisible();
 
-  // Verify Draft 1 state at GW3 & GW38 (Jackson & Odegaard present, Neto NOT present, Bench Boost at GW38)
+  // Explicitly re-load Draft 1 and verify full GW3 & GW38 state
+  await page.getByRole("button", { name: "Drafts (2/2)" }).click();
+  await draft1Card.getByRole("button", { name: "Load" }).click();
+  await expect(page.getByText("Draft: GW38 Attack")).toBeVisible();
   await expect(chipsBar.getByRole("button", { name: /Triple Captain/i })).toContainText(
     "Active (GW3)"
   );
@@ -415,7 +425,7 @@ test("Save Draft lifecycle: 2-draft cap, GW38 isolation, no auto-save, global FD
   });
   expect(draft2SnapshotBeforeEdit).not.toBeNull();
 
-  // --- Edit active planner after loading Draft 1 -> reload -> verify Draft 1 did NOT auto-save ---
+  // --- Edit active planner after loading Draft 1 -> reload -> exits draft & Draft 1 did NOT auto-save ---
   await pitch.getByLabel("Select gameweek").selectOption("25");
   await chipsBar.getByRole("button", { name: /Wildcard/i }).click();
   await expect(chipsBar.getByRole("button", { name: /Wildcard/i })).toContainText(
@@ -424,14 +434,23 @@ test("Save Draft lifecycle: 2-draft cap, GW38 isolation, no auto-save, global FD
   await expect(page.getByText("Unsaved edits")).toBeVisible();
 
   await page.reload();
+  await expect(page.getByText("Draft: GW38 Attack")).toHaveCount(0);
+  await expect(page.getByText("Unsaved edits")).toBeHidden();
+
+  await page.getByRole("button", { name: "Drafts (2/2)" }).click();
+  // Draft 1 still has 2 chips (GW3 TC, GW38 BB), NOT 3 chips (GW25 WC not auto-saved)
+  await expect(draft1Card).toContainText("2 chips");
+  await draft1Card.getByRole("button", { name: "Load" }).click();
   await expect(page.getByText("Draft: GW38 Attack")).toBeVisible();
+
+  // Re-apply GW25 Wildcard in Draft 1, then open DraftsModal for rename + explicit Update
+  await pitch.getByLabel("Select gameweek").selectOption("25");
+  await chipsBar.getByRole("button", { name: /Wildcard/i }).click();
   await expect(page.getByText("Unsaved edits")).toBeVisible();
 
   await page.getByRole("button", { name: "Drafts (2/2)" }).click();
   await expect(draft1Card).toContainText("Active");
   await expect(draft1Card).toContainText("Unsaved edits");
-  // Draft 1 still has 2 chips (GW3 TC, GW38 BB), NOT 3 chips (GW25 WC not auto-saved)
-  await expect(draft1Card).toContainText("2 chips");
 
   // --- Rename Draft 2, Overwrite Draft 1 explicitly, Delete Draft 1 ---
   await draft2Card.getByRole("button", { name: "Rename" }).click();

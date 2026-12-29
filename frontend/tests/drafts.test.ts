@@ -661,4 +661,59 @@ describe("Save Draft persistence and usePlanStore integration", () => {
       7: { captainId: 8, viceCaptainId: 9 },
     });
   });
+
+  it("exits active draft on remount (page refresh), clears draft edits, keeps saved drafts and globals", () => {
+    const { result, unmount } = renderHook(() => usePlanStore());
+
+    act(() => {
+      result.current.setSquad(makeSquad(0, 20, 4), "Live XI", 17, 1368333);
+      result.current.toggleWatchlist(9);
+      result.current.setCustomFdrRating("attack", 1, 5);
+      result.current.setFdrMode("attack");
+      result.current.addTransfer({ gameweek: 18, out_player_id: 3, in_player_id: 99 });
+      result.current.addSwap(18, 11, 15);
+      result.current.setCaptain(18, 9, 10);
+      result.current.toggleChip(18, "wildcard");
+    });
+
+    let savedRes!: DraftActionResult;
+    act(() => {
+      savedRes = result.current.saveDraft("Refresh Exit Plan");
+    });
+    const savedDraft = expectDraftOk(savedRes);
+    expect(result.current.activeDraftId).toBe(savedDraft.id);
+    expect(result.current.exitedDraftOnLoad).toBe(false);
+
+    // Unmount and remount to simulate page refresh
+    unmount();
+    const { result: reloaded } = renderHook(() => usePlanStore());
+
+    expect(reloaded.current.activeDraftId).toBeNull();
+    expect(reloaded.current.activeDraft).toBeNull();
+    expect(reloaded.current.exitedDraftOnLoad).toBe(true);
+    expect(reloaded.current.state.transfersByGw).toEqual({});
+    expect(reloaded.current.state.chipsByGw).toEqual({});
+    expect(reloaded.current.state.swapsByGw).toEqual({});
+    expect(reloaded.current.state.captainByGw).toEqual({});
+
+    // Global settings stay preserved
+    expect(reloaded.current.state.watchlistIds).toEqual([9]);
+    expect(reloaded.current.state.customFdr.attack[1]).toBe(5);
+    expect(reloaded.current.fdrMode).toBe("attack");
+
+    // Saved draft remains intact and loadable
+    expect(reloaded.current.drafts).toHaveLength(1);
+    const storedAfterRefresh = JSON.parse(
+      window.localStorage.getItem(DRAFTS_STORAGE_KEY)!
+    );
+    expect(storedAfterRefresh.activeDraftId).toBeNull();
+
+    act(() => {
+      const loadRes = reloaded.current.loadDraft(savedDraft.id);
+      expect(loadRes.ok).toBe(true);
+    });
+    expect(reloaded.current.activeDraftId).toBe(savedDraft.id);
+    expect(reloaded.current.state.transfersByGw[18]).toHaveLength(1);
+    expect(reloaded.current.state.chipsByGw[18]).toBe("wildcard");
+  });
 });

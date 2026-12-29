@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   computeSquadAtGw,
   loadStoredState,
+  normalizeGwTransfers,
   usePlanStore,
   type StoredPlannerState,
 } from "../src/state/usePlanStore";
@@ -232,5 +233,92 @@ describe("usePlanStore regression checks", () => {
       attack: {},
       defence: { 6: 5 },
     });
+  });
+
+  it("cancels round-trip transfers (A -> B then B -> A) and collapses same-GW chains (A -> B -> C)", () => {
+    // Direct round-trip cancels to 0 transfers
+    expect(
+      normalizeGwTransfers([
+        { gameweek: 18, out_player_id: 1, in_player_id: 2 },
+        { gameweek: 18, out_player_id: 2, in_player_id: 1 },
+      ])
+    ).toEqual([]);
+
+    // 3-step round-trip cancels to 0 transfers
+    expect(
+      normalizeGwTransfers([
+        { gameweek: 18, out_player_id: 8, in_player_id: 10 },
+        { gameweek: 18, out_player_id: 10, in_player_id: 12 },
+        { gameweek: 18, out_player_id: 12, in_player_id: 8 },
+      ])
+    ).toEqual([]);
+
+    // Chain collapses to 1 net transfer (8 -> 12)
+    expect(
+      normalizeGwTransfers([
+        { gameweek: 18, out_player_id: 8, in_player_id: 10 },
+        { gameweek: 18, out_player_id: 10, in_player_id: 12 },
+      ])
+    ).toEqual([{ gameweek: 18, out_player_id: 8, in_player_id: 12 }]);
+
+    // Cross-slot buyback (8 -> 12, then 9 -> 8) collapses to 1 net transfer (9 -> 12)
+    expect(
+      normalizeGwTransfers([
+        { gameweek: 18, out_player_id: 8, in_player_id: 12 },
+        { gameweek: 18, out_player_id: 9, in_player_id: 8 },
+      ])
+    ).toEqual([{ gameweek: 18, out_player_id: 9, in_player_id: 12 }]);
+
+    // End-to-end store test: round-trip costs 0 FT, 0 hit, and preserves bank + original selling price
+    const picksWithProfit = makePicks().map((p) =>
+      p.player_id === 14 ? { ...p, purchase_price: 140, selling_price: 145 } : p
+    );
+    window.localStorage.setItem(
+      "fpl_planner_v2_state",
+      JSON.stringify({
+        entryId: null,
+        entryName: "Cancel Test",
+        baseGw: 18,
+        squad: { picks: picksWithProfit, bank: 20, free_transfers: 1 },
+        transfersByGw: {},
+        chipsByGw: {},
+        swapsByGw: {},
+        captainByGw: {},
+        watchlistIds: [],
+        customFdr: { overall: {}, attack: {}, defence: {} },
+        fdrMode: "overall",
+      })
+    );
+
+    const { result } = renderHook(() => usePlanStore());
+    act(() => {
+      result.current.addTransfer({ gameweek: 18, out_player_id: 14, in_player_id: 16 });
+      result.current.addTransfer({ gameweek: 18, out_player_id: 16, in_player_id: 14 });
+    });
+
+    expect(result.current.state.transfersByGw[18]).toBeUndefined();
+    const gw18 = computeSquadAtGw(result.current.state, 18, PLAYERS_BY_ID)!;
+    expect(gw18.transfersThisGw).toEqual([]);
+    expect(gw18.hitCost).toBe(0);
+    expect(gw18.bank).toBe(20);
+    expect(gw18.picks.find((p) => p.player_id === 14)?.purchase_price).toBe(140);
+
+    // Pre-existing un-normalized transfers (e.g. loaded from an older saved draft) also normalize in computeSquadAtGw
+    const legacyDraftState: StoredPlannerState = {
+      ...result.current.state,
+      transfersByGw: {
+        18: [
+          { gameweek: 18, out_player_id: 14, in_player_id: 16 },
+          { gameweek: 18, out_player_id: 16, in_player_id: 14 },
+        ],
+      },
+    };
+    const gw18Legacy = computeSquadAtGw(legacyDraftState, 18, PLAYERS_BY_ID)!;
+    expect(gw18Legacy.transfersThisGw).toEqual([]);
+    expect(gw18Legacy.hitCost).toBe(0);
+    expect(gw18Legacy.bank).toBe(20);
+    // Next GW rolls FT as if 0 transfers were made (1 -> 2)
+    const gw19Legacy = computeSquadAtGw(legacyDraftState, 19, PLAYERS_BY_ID)!;
+    expect(gw19Legacy.freeTransfersAvailable).toBe(2);
   });
 });

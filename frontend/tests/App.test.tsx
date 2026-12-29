@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
@@ -147,6 +148,12 @@ describe("App & PlayerExplainDrawer", () => {
     await waitFor(() => {
       expect(screen.getByText("Data Fresh")).toBeInTheDocument();
     });
+    const freshnessBanner = screen.getByLabelText("Data freshness");
+    expect(within(freshnessBanner).getByText(/Synced/i)).toBeInTheDocument();
+    expect(within(freshnessBanner).queryByText(/No snapshot/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Refresh FPL Data/i })).toBeNull();
+    expect(within(freshnessBanner).queryByRole("button")).toBeNull();
+    expect(freshnessBanner.textContent ?? "").not.toMatch(/deadline/i);
     expect(screen.getByText(/Import Public Team ID/i)).toBeInTheDocument();
     assertNoExplainableCopy(container);
   });
@@ -176,12 +183,18 @@ describe("App & PlayerExplainDrawer", () => {
       is_stale: true,
     });
 
-    render(<App />);
+    const { container } = render(<App />);
 
     await waitFor(() => {
       expect(screen.getByText("Stale / Cached Data")).toBeInTheDocument();
     });
-    expect(screen.getByRole("status")).toHaveTextContent(/Upstream timeout/i);
+    const freshnessBanner = screen.getByLabelText("Data freshness");
+    expect(within(freshnessBanner).getByText(/Synced/i)).toBeInTheDocument();
+    expect(within(freshnessBanner).getByRole("status")).toHaveTextContent(/Upstream timeout/i);
+    expect(screen.queryByRole("button", { name: /Refresh FPL Data/i })).toBeNull();
+    expect(within(freshnessBanner).queryByRole("button")).toBeNull();
+    expect(freshnessBanner.textContent ?? "").not.toMatch(/deadline/i);
+    assertNoExplainableCopy(container);
   });
 
   it("renders PlayerExplainDrawer with uncertainty range and drivers", () => {
@@ -635,6 +648,13 @@ describe("App & PlayerExplainDrawer", () => {
       expect(screen.getByText("Quota FC")).toBeInTheDocument();
     });
 
+    // Refresh starts out of persisted active draft; explicitly load Quota Plan first
+    expect(screen.queryByText("Draft: Quota Plan")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Drafts \(1\/2\)/i }));
+    const initDialog = screen.getByRole("dialog", { name: "Saved Drafts" });
+    fireEvent.click(within(initDialog).getByRole("button", { name: "Load" }));
+    expect(screen.getByText("Draft: Quota Plan")).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: /Wildcard/i }));
     const updateBtn = screen.getByRole("button", { name: /Update Draft/i });
 
@@ -821,5 +841,207 @@ describe("App & PlayerExplainDrawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use Manual Squad" }));
     expect(onSquadReady).toHaveBeenCalledTimes(2);
     expect(onSquadReady.mock.calls[1][0].free_transfers).toBe(1);
+  });
+
+  it("auto-resyncs loaded fpl_id squad after a GW deadline advances past stored baseGw", async () => {
+    const picks = makeTestPicks();
+    window.localStorage.setItem(
+      "fpl_planner_v2_state",
+      JSON.stringify({
+        entryId: 123456,
+        entryName: "Pre-Deadline XI",
+        baseGw: 2, // behind TEST_META.next_gameweek (3)
+        squad: { picks, bank: 10, free_transfers: 1 },
+        usedChips: [],
+        usedChipsSynced: true,
+        transfersByGw: {
+          2: [{ gameweek: 2, out_player_id: 8, in_player_id: 9 }],
+          4: [{ gameweek: 4, out_player_id: 10, in_player_id: 11 }],
+        },
+        chipsByGw: { 2: "bench_boost", 5: "triple_captain" },
+        swapsByGw: {},
+        captainByGw: {},
+        watchlistIds: [],
+        customFdr: { overall: {}, attack: {}, defence: {} },
+        fdrMode: "overall",
+      })
+    );
+
+    mockStandardApis();
+    const entrySpy = vi.spyOn(apiClient, "getEntrySquad").mockResolvedValue({
+      entry_id: 123456,
+      entry_name: "Post-Deadline Synced XI",
+      gameweek: 2,
+      squad: { picks, bank: 35, free_transfers: 2 },
+      used_chips: [],
+      data_as_of: "2026-12-28T09:00:00Z",
+      is_stale: false,
+      disclaimer: "Read-only",
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(entrySpy).toHaveBeenCalledWith(123456, undefined, true);
+    });
+    await waitFor(() => {
+      expect(screen.getByText("Post-Deadline Synced XI")).toBeInTheDocument();
+    });
+
+    const saved = JSON.parse(window.localStorage.getItem("fpl_planner_v2_state")!);
+    expect(saved.baseGw).toBe(3);
+    expect(saved.squad.bank).toBe(35);
+    expect(saved.transfersByGw["2"]).toBeUndefined();
+    expect(saved.transfersByGw["4"]).toHaveLength(1);
+    expect(saved.chipsByGw["2"]).toBeUndefined();
+    expect(saved.chipsByGw["5"]).toBe("triple_captain");
+  });
+
+  it("syncs updated live free_transfers under React StrictMode even when baseGw matches", async () => {
+    const picks = makeTestPicks();
+    window.localStorage.setItem(
+      "fpl_planner_v2_state",
+      JSON.stringify({
+        entryId: 1368333,
+        entryName: "Cached FT XI",
+        baseGw: 3,
+        squad: { picks, bank: 27, free_transfers: 1 },
+        usedChips: [],
+        usedChipsSynced: true,
+        transfersByGw: {},
+        chipsByGw: {},
+        swapsByGw: {},
+        captainByGw: {},
+        watchlistIds: [],
+        customFdr: { overall: {}, attack: {}, defence: {} },
+        fdrMode: "overall",
+      })
+    );
+
+    mockStandardApis();
+    vi.spyOn(apiClient, "getActiveEntry").mockResolvedValue({
+      has_active_entry: true,
+      start_gameweek: 3,
+      expires_at: "2027-01-04T09:00:00Z",
+      entry: {
+        entry_id: 1368333,
+        entry_name: "Synced FT XI",
+        gameweek: 2,
+        squad: { picks, bank: 27, free_transfers: 4 },
+        used_chips: [],
+        data_as_of: TEST_META.data_as_of,
+        is_stale: false,
+        disclaimer: "Read-only",
+      },
+    });
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Synced FT XI")).toBeInTheDocument();
+    });
+    const pitch = screen.getByLabelText("Interactive Pitch");
+    await waitFor(() => {
+      expect(within(pitch).getByText("0 / 4")).toBeInTheDocument();
+    });
+
+    const persisted = JSON.parse(window.localStorage.getItem("fpl_planner_v2_state")!);
+    expect(persisted.squad.free_transfers).toBe(4);
+  });
+
+  it("exits active draft on landing/refresh and loads clean live squad with 4 FT", async () => {
+    const picks = makeTestPicks();
+    window.localStorage.setItem(
+      "fpl_planner_v2_state",
+      JSON.stringify({
+        entryId: 1368333,
+        entryName: "Drafted XI",
+        baseGw: 3,
+        squad: { picks, bank: 10, free_transfers: 1 },
+        usedChips: [],
+        usedChipsSynced: true,
+        transfersByGw: { 3: [{ gameweek: 3, out_player_id: 13, in_player_id: 15 }] },
+        chipsByGw: { 3: "wildcard" },
+        swapsByGw: {},
+        captainByGw: {},
+        watchlistIds: [8],
+        customFdr: { overall: { 1: 5 }, attack: {}, defence: {} },
+        fdrMode: "overall",
+      })
+    );
+    window.localStorage.setItem(
+      "fpl_planner_v2_drafts",
+      JSON.stringify({
+        version: 1,
+        activeDraftId: "d1",
+        drafts: [
+          {
+            id: "d1",
+            name: "Saved Plan",
+            createdAt: "2026-12-20T09:00:00.000Z",
+            updatedAt: "2026-12-20T09:00:00.000Z",
+            snapshot: {
+              entryId: 1368333,
+              entryName: "Drafted XI",
+              baseGw: 3,
+              squad: { picks, bank: 10, free_transfers: 1 },
+              usedChips: [],
+              usedChipsSynced: true,
+              transfersByGw: { 3: [{ gameweek: 3, out_player_id: 13, in_player_id: 15 }] },
+              chipsByGw: { 3: "wildcard" },
+              swapsByGw: {},
+              captainByGw: {},
+            },
+          },
+        ],
+      })
+    );
+
+    mockStandardApis();
+    vi.spyOn(apiClient, "getActiveEntry").mockResolvedValue({
+      has_active_entry: true,
+      start_gameweek: 3,
+      expires_at: "2027-01-04T09:00:00Z",
+      entry: {
+        entry_id: 1368333,
+        entry_name: "Clean Live XI",
+        gameweek: 2,
+        squad: { picks, bank: 27, free_transfers: 4 },
+        used_chips: [],
+        data_as_of: TEST_META.data_as_of,
+        is_stale: false,
+        disclaimer: "Read-only",
+      },
+    });
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Clean Live XI")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Draft: Saved Plan")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Update Draft/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Drafts \(1\/2\)/i })).toBeInTheDocument();
+
+    const pitch = screen.getByLabelText("Interactive Pitch");
+    await waitFor(() => {
+      expect(within(pitch).getByText("0 / 4")).toBeInTheDocument();
+    });
+    const persistedDrafts = JSON.parse(window.localStorage.getItem("fpl_planner_v2_drafts")!);
+    expect(persistedDrafts.activeDraftId).toBeNull();
+    expect(persistedDrafts.drafts).toHaveLength(1);
+    const persistedState = JSON.parse(window.localStorage.getItem("fpl_planner_v2_state")!);
+    expect(persistedState.transfersByGw).toEqual({});
+    expect(persistedState.chipsByGw).toEqual({});
+    expect(persistedState.watchlistIds).toEqual([8]);
+    expect(persistedState.customFdr.overall[1]).toBe(5);
   });
 });
