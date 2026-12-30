@@ -1,0 +1,596 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiClient } from "./api/client";
+import type { TeamInfo } from "./components/CustomFdrModal";
+import { FixturesPage } from "./components/FixturesPage";
+import { FreshnessBanner } from "./components/FreshnessBanner";
+import { HomeView } from "./components/HomeView";
+import { PlayerExplainDrawer } from "./components/PlayerExplainDrawer";
+import { PlayersPage } from "./components/PlayersPage";
+import { RecommenderPage } from "./components/RecommenderPage";
+import { TeamInsightsPage } from "./components/TeamInsightsPage";
+import { DashboardShell } from "./components/watermelon/gridline-dashboard/components/layout/dashboard-shell";
+import {
+  DashboardNavigationProvider,
+  useDashboardNavigation,
+} from "./components/watermelon/gridline-dashboard/components/navigation";
+import type { DraftActionResult } from "./lib/drafts";
+import { computeSquadAtGw, usePlanStore } from "./state/usePlanStore";
+import type {
+  FixtureOut,
+  GameweekOut,
+  MetaResponse,
+  PlanOptimizeResponse,
+  PlayerOut,
+  PlayerProjection,
+  SquadState,
+  UsedChip,
+} from "./types/fpl";
+
+interface InspectedPlayerState {
+  playerId: number;
+  gw?: number;
+  projection?: PlayerProjection | null;
+}
+
+function PlannerWorkspace() {
+  const { pathname, navigate } = useDashboardNavigation();
+
+  const [meta, setMeta] = useState<MetaResponse | null>(null);
+  const [players, setPlayers] = useState<PlayerOut[]>([]);
+  const [fixtures, setFixtures] = useState<FixtureOut[]>([]);
+  const [gameweeks, setGameweeks] = useState<GameweekOut[]>([]);
+  const [projections, setProjections] = useState<PlayerProjection[]>([]);
+  const [loadingBootstrap, setLoadingBootstrap] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const {
+    state: planState,
+    squad,
+    entryId,
+    entryName,
+    fdrMode,
+    drafts,
+    activeDraft,
+    isActiveDraftDirty,
+    exitedDraftOnLoad,
+    setSquad,
+    syncUsedChips,
+    syncLiveSquad,
+    clearSquad,
+    addTransfer,
+    undoLastTransfer,
+    resetGameweek,
+    addSwap,
+    setCaptain,
+    toggleChip,
+    toggleWatchlist,
+    setCustomFdrRating,
+    resetCustomFdr,
+    setFdrMode,
+    saveDraft,
+    overwriteDraft,
+    renameDraft,
+    loadDraft,
+    deleteDraft,
+  } = usePlanStore();
+
+  const [activeGw, setActiveGw] = useState(1);
+  const [transferOutId, setTransferOutId] = useState<number | null>(null);
+  const [optStartGw, setOptStartGw] = useState(1);
+  const [optEndGw, setOptEndGw] = useState(38);
+  const [maxTransfers, setMaxTransfers] = useState(1);
+  const [optimizing, setOptimizing] = useState(false);
+  const [optimizeResult, setOptimizeResult] = useState<PlanOptimizeResponse | null>(null);
+  const [inspectedState, setInspectedState] = useState<InspectedPlayerState | null>(null);
+
+  const loadBootstrap = useCallback(async () => {
+    setLoadingBootstrap(true);
+    try {
+      const [metaData, playersData, fixturesData] = await Promise.all([
+        apiClient.getMeta(),
+        apiClient.getPlayers(),
+        apiClient.getFixtures(),
+      ]);
+      setMeta(metaData);
+      setPlayers(playersData.players);
+      setFixtures(fixturesData.fixtures);
+      setGameweeks(fixturesData.gameweeks ?? []);
+      const nextGw = metaData.next_gameweek ?? metaData.current_gameweek ?? 1;
+      setActiveGw((prev) => Math.max(nextGw, prev));
+      setOptStartGw(nextGw);
+      setOptEndGw(metaData.total_gameweeks);
+      return metaData;
+    } finally {
+      setLoadingBootstrap(false);
+    }
+  }, []);
+
+  const deadlineSyncedKeyRef = useRef<string | null>(null);
+  const startupDepsRef = useRef({
+    squad,
+    entryId,
+    setSquad,
+    syncLiveSquad,
+    clearSquad,
+    exitedDraftOnLoad,
+  });
+  startupDepsRef.current = {
+    squad,
+    entryId,
+    setSquad,
+    syncLiveSquad,
+    clearSquad,
+    exitedDraftOnLoad,
+  };
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .getActiveEntry()
+      .then((res) => {
+        if (!active) return;
+        const latest = startupDepsRef.current;
+        if (res.has_active_entry && res.entry) {
+          if (
+            !latest.squad ||
+            latest.exitedDraftOnLoad ||
+            latest.entryId !== res.entry.entry_id
+          ) {
+            latest.setSquad(
+              res.entry.squad,
+              res.entry.entry_name,
+              res.start_gameweek,
+              res.entry.entry_id,
+              res.entry.used_chips ?? []
+            );
+          } else {
+            latest.syncLiveSquad(
+              res.entry.squad,
+              res.entry.entry_name,
+              res.start_gameweek,
+              res.entry.entry_id,
+              res.entry.used_chips ?? []
+            );
+          }
+          deadlineSyncedKeyRef.current = `${res.entry.entry_id}:${res.start_gameweek}`;
+          setActiveGw(res.start_gameweek);
+          setTransferOutId(null);
+        } else if (!res.has_active_entry && latest.entryId != null) {
+          latest.clearSquad();
+          setTransferOutId(null);
+        }
+      })
+      .catch(() => {
+        // Ignore if backend active-entry endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    loadBootstrap().catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Failed to load planner data");
+    });
+  }, [loadBootstrap]);
+
+  const baseGw = meta?.next_gameweek ?? meta?.current_gameweek ?? planState.baseGw;
+  const totalGameweeks = meta?.total_gameweeks ?? 38;
+  const clampedActiveGw = Math.min(totalGameweeks, Math.max(baseGw, activeGw));
+
+  // Automatically re-sync live FPL squad whenever a GW deadline advances past stored baseGw
+  useEffect(() => {
+    if (entryId == null || !players.length || !meta) return;
+    const liveBaseGw = meta.next_gameweek ?? meta.current_gameweek;
+    if (liveBaseGw == null || planState.baseGw >= liveBaseGw) return;
+    const syncKey = `${entryId}:${liveBaseGw}`;
+    if (deadlineSyncedKeyRef.current === syncKey) return;
+    deadlineSyncedKeyRef.current = syncKey;
+
+    let active = true;
+    apiClient
+      .getEntrySquad(entryId, undefined, true)
+      .then((res) => {
+        if (!active) return;
+        syncLiveSquad(
+          res.squad,
+          res.entry_name,
+          liveBaseGw,
+          res.entry_id,
+          res.used_chips ?? []
+        );
+        setActiveGw(liveBaseGw);
+        setTransferOutId(null);
+      })
+      .catch(() => {
+        // Allow retry if upstream was transiently unavailable
+        if (deadlineSyncedKeyRef.current === syncKey) {
+          deadlineSyncedKeyRef.current = null;
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [entryId, players.length, meta, planState.baseGw, syncLiveSquad]);
+
+  // Fetch live per-GW projections whenever the viewed gameweek or player pool changes
+  useEffect(() => {
+    if (!players.length) return;
+    let active = true;
+    apiClient
+      .getProjections(clampedActiveGw)
+      .then((res) => {
+        if (active) setProjections(res.projections);
+      })
+      .catch(() => {
+        // Keep previous projections if transient failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [clampedActiveGw, players.length]);
+
+  const playersById = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
+  const projectionsById = useMemo(
+    () => new Map(projections.map((p) => [p.player_id, p])),
+    [projections]
+  );
+
+  const teams: TeamInfo[] = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const p of players) map.set(p.team_id, p.team_short_name);
+    for (const f of fixtures) {
+      map.set(f.home_team_id, f.home_team_short);
+      map.set(f.away_team_id, f.away_team_short);
+    }
+    return Array.from(map.entries())
+      .map(([id, shortName]) => ({ id, shortName }))
+      .sort((a, b) => a.shortName.localeCompare(b.shortName));
+  }, [players, fixtures]);
+
+  const gwState = useMemo(
+    () => computeSquadAtGw(planState, clampedActiveGw, playersById),
+    [planState, clampedActiveGw, playersById]
+  );
+
+  const activeDeadlineAt = useMemo(
+    () => gameweeks.find((g) => g.number === clampedActiveGw)?.deadline_at ?? null,
+    [gameweeks, clampedActiveGw]
+  );
+
+  const squadPlayerIds = useMemo(
+    () => new Set((gwState?.picks ?? squad?.picks ?? []).map((p) => p.player_id)),
+    [gwState?.picks, squad?.picks]
+  );
+
+  // Backfill real account used_chips once for previously-saved squads with an entryId
+  useEffect(() => {
+    if (entryId == null || planState.usedChipsSynced || !players.length) return;
+    let active = true;
+    apiClient
+      .getEntrySquad(entryId)
+      .then((res) => {
+        if (active) syncUsedChips(res.used_chips ?? []);
+      })
+      .catch(() => {
+        // Leave existing state if upstream unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [entryId, planState.usedChipsSynced, players.length, syncUsedChips]);
+
+  const handleSquadReady = (
+    newSquad: SquadState,
+    name: string,
+    importedEntryId: number | null,
+    usedChips: UsedChip[] = []
+  ) => {
+    setSquad(newSquad, name, baseGw, importedEntryId, usedChips);
+    setActiveGw(baseGw);
+    setTransferOutId(null);
+    setOptimizeResult(null);
+  };
+
+  const handleClearSquad = () => {
+    clearSquad();
+    setTransferOutId(null);
+    setOptimizeResult(null);
+    apiClient.clearActiveEntry().catch(() => {
+      // Ignore if backend unavailable
+    });
+  };
+
+  const handleLoadDraft = (draftId: string): DraftActionResult => {
+    const result = loadDraft(draftId);
+    if (result.ok) {
+      const nextViewGw =
+        meta?.next_gameweek ??
+        meta?.current_gameweek ??
+        result.draft.snapshot.baseGw;
+      setActiveGw(
+        Math.min(
+          totalGameweeks,
+          Math.max(nextViewGw, result.draft.snapshot.baseGw)
+        )
+      );
+      setTransferOutId(null);
+      setOptimizeResult(null);
+      setError(null);
+    }
+    return result;
+  };
+
+  const handleSelectTransferIn = (inPlayerId: number) => {
+    if (!transferOutId || !gwState) return;
+    addTransfer({
+      gameweek: clampedActiveGw,
+      out_player_id: transferOutId,
+      in_player_id: inPlayerId,
+    });
+    setTransferOutId(null);
+  };
+
+  const handleOptimize = async () => {
+    if (!gwState) return;
+    setOptimizing(true);
+    setError(null);
+    try {
+      const res = await apiClient.optimizePlans({
+        squad: {
+          picks: gwState.picks,
+          bank: Math.max(0, gwState.bank),
+          free_transfers: gwState.freeTransfersAvailable,
+        },
+        start_gameweek: optStartGw,
+        end_gameweek: optEndGw,
+        max_transfers_first_gw: maxTransfers,
+        locked_player_ids: [],
+        excluded_player_ids: [],
+        top_k: 5,
+        chips: planState.chipsByGw,
+      });
+      setOptimizeResult(res);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Optimization failed");
+    } finally {
+      setOptimizing(false);
+    }
+  };
+
+  const inspectedPlayer = inspectedState
+    ? playersById.get(inspectedState.playerId) ?? null
+    : null;
+  const inspectedGw = inspectedState?.gw ?? clampedActiveGw;
+  const inspectedProjection = inspectedState
+    ? inspectedState.projection !== undefined
+      ? inspectedState.projection
+      : projectionsById.get(inspectedState.playerId) ??
+        optimizeResult?.plans[0]?.gameweek_breakdown[0]?.player_projections.find(
+          (p) => p.player_id === inspectedState.playerId
+        ) ??
+        null
+    : null;
+
+  const inspectedPick =
+    inspectedPlayer && gwState
+      ? gwState.picks.find((p) => p.player_id === inspectedPlayer.id) ?? null
+      : null;
+  const canCaptainInspected = Boolean(inspectedPick && inspectedPick.position_in_squad <= 11);
+
+  const handleDrawerMakeCaptain = () => {
+    if (!inspectedPlayer || !gwState) return;
+    const starters = gwState.picks.filter((p) => p.position_in_squad <= 11);
+    const curCap = starters.find((p) => p.is_captain)?.player_id ?? starters[0]?.player_id;
+    const curVice =
+      starters.find((p) => p.is_vice_captain && p.player_id !== curCap)?.player_id ??
+      starters.find((p) => p.player_id !== inspectedPlayer.id)?.player_id;
+    const nextVice =
+      curVice === inspectedPlayer.id
+        ? (curCap ?? starters.find((p) => p.player_id !== inspectedPlayer.id)?.player_id)
+        : curVice;
+    if (nextVice && nextVice !== inspectedPlayer.id) {
+      setCaptain(clampedActiveGw, inspectedPlayer.id, nextVice);
+    }
+  };
+
+  const handleDrawerMakeVice = () => {
+    if (!inspectedPlayer || !gwState) return;
+    const starters = gwState.picks.filter((p) => p.position_in_squad <= 11);
+    const curCap = starters.find((p) => p.is_captain)?.player_id ?? starters[0]?.player_id;
+    const curVice = starters.find((p) => p.is_vice_captain)?.player_id;
+    const nextCap =
+      curCap === inspectedPlayer.id
+        ? (curVice ?? starters.find((p) => p.player_id !== inspectedPlayer.id)?.player_id)
+        : curCap;
+    if (nextCap && nextCap !== inspectedPlayer.id) {
+      setCaptain(clampedActiveGw, nextCap, inspectedPlayer.id);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-4 p-3 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold tracking-tight">
+            FPL Transfer Planner
+          </h1>
+        </div>
+        {meta && (
+          <div className="flex-1 sm:flex-initial">
+            <FreshnessBanner meta={meta} />
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <section
+          className="rounded-xl border border-destructive/50 bg-destructive/10 p-3.5 text-sm text-destructive"
+          role="alert"
+        >
+          <strong>Error:</strong> {error}
+        </section>
+      )}
+
+      {loadingBootstrap && !meta && (
+        <section
+          className="rounded-xl border border-border bg-card px-4 py-3 font-mono text-xs text-muted-foreground"
+          role="status"
+        >
+          Loading FPL season metadata, player pool, and full-season fixtures...
+        </section>
+      )}
+
+      {pathname === "/recommender" ? (
+        <RecommenderPage
+          gwState={gwState}
+          entryName={entryName}
+          activeGw={clampedActiveGw}
+          chipsByGw={planState.chipsByGw}
+          playersById={playersById}
+          onApplyTransfers={(moves) => {
+            for (const m of moves) addTransfer(m);
+            if (moves.length > 0) setActiveGw(Math.max(baseGw, moves[0].gameweek));
+            navigate("/");
+          }}
+          onInspectPlayer={(playerId, gw) => setInspectedState({ playerId, gw })}
+          onNavigateHome={() => navigate("/")}
+        />
+      ) : pathname === "/fixtures" ? (
+        <FixturesPage
+          teams={teams}
+          fixtures={fixtures}
+          defaultStartGw={baseGw}
+          totalGameweeks={totalGameweeks}
+          customFdr={planState.customFdr}
+          fdrMode={fdrMode}
+          onChangeFdrMode={setFdrMode}
+          onSetCustomFdr={setCustomFdrRating}
+          onResetCustomFdr={resetCustomFdr}
+        />
+      ) : pathname === "/players" ? (
+        <PlayersPage
+          players={players}
+          fixtures={fixtures}
+          teams={teams}
+          defaultGw={baseGw}
+          totalGameweeks={totalGameweeks}
+          watchlistIds={planState.watchlistIds}
+          squadPlayerIds={squadPlayerIds}
+          customFdr={planState.customFdr}
+          fdrMode={fdrMode}
+          onToggleWatchlist={toggleWatchlist}
+          onInspectPlayer={(playerId, gw, projection) =>
+            setInspectedState({ playerId, gw, projection })
+          }
+        />
+      ) : pathname === "/team-insights" ? (
+        <TeamInsightsPage
+          defaultGw={meta ? (meta.next_gameweek ?? meta.current_gameweek ?? planState.baseGw) : null}
+          totalGameweeks={totalGameweeks}
+          customFdr={planState.customFdr}
+          fdrMode={fdrMode}
+        />
+      ) : (
+        <HomeView
+          meta={meta}
+          loadingBootstrap={loadingBootstrap}
+          players={players}
+          playersById={playersById}
+          projectionsById={projectionsById}
+          fixtures={fixtures}
+          teams={teams}
+          squad={squad}
+          entryId={entryId}
+          entryName={entryName}
+          gwState={gwState}
+          planState={planState}
+          drafts={drafts}
+          activeDraft={activeDraft}
+          isActiveDraftDirty={isActiveDraftDirty}
+          activeGw={clampedActiveGw}
+          baseGw={baseGw}
+          activeDeadlineAt={activeDeadlineAt}
+          transferOutId={transferOutId}
+          fdrMode={fdrMode}
+          optStartGw={optStartGw}
+          optEndGw={optEndGw}
+          maxTransfers={maxTransfers}
+          optimizing={optimizing}
+          optimizeResult={optimizeResult}
+          onSquadReady={handleSquadReady}
+          onClearSquad={handleClearSquad}
+          onSaveDraft={saveDraft}
+          onOverwriteDraft={overwriteDraft}
+          onRenameDraft={renameDraft}
+          onLoadDraft={handleLoadDraft}
+          onDeleteDraft={deleteDraft}
+          onChangeGw={(gw) => {
+            setActiveGw(Math.max(baseGw, gw));
+            setTransferOutId(null);
+          }}
+          onSelectTransferOut={setTransferOutId}
+          onSelectTransferIn={handleSelectTransferIn}
+          onSwapPlayers={(a, b) => addSwap(clampedActiveGw, a, b)}
+          onSetCaptain={(capId, viceId) => setCaptain(clampedActiveGw, capId, viceId)}
+          onUndoTransfer={() => {
+            undoLastTransfer(clampedActiveGw);
+            setTransferOutId(null);
+          }}
+          onResetGameweek={() => {
+            resetGameweek(clampedActiveGw);
+            setTransferOutId(null);
+          }}
+          onToggleChip={toggleChip}
+          onChangeFdrMode={setFdrMode}
+          onSetCustomFdr={setCustomFdrRating}
+          onResetCustomFdr={resetCustomFdr}
+          onToggleWatchlist={toggleWatchlist}
+          onInspectPlayer={(playerId) => setInspectedState({ playerId })}
+          onChangeOptRange={(s, e) => {
+            setOptStartGw(s);
+            setOptEndGw(e);
+          }}
+          onChangeMaxTransfers={setMaxTransfers}
+          onOptimize={handleOptimize}
+          onApplyPlan={(moves) => {
+            for (const m of moves) addTransfer(m);
+            if (moves.length > 0) setActiveGw(Math.max(baseGw, moves[0].gameweek));
+          }}
+        />
+      )}
+
+      <PlayerExplainDrawer
+        player={inspectedPlayer}
+        projection={inspectedProjection}
+        upcomingFixtures={fixtures}
+        activeGw={inspectedGw}
+        customFdr={planState.customFdr}
+        fdrMode={fdrMode}
+        canCaptain={canCaptainInspected}
+        isCaptain={Boolean(inspectedPick?.is_captain)}
+        isViceCaptain={Boolean(inspectedPick?.is_vice_captain)}
+        onMakeCaptain={handleDrawerMakeCaptain}
+        onMakeViceCaptain={handleDrawerMakeVice}
+        onClose={() => setInspectedState(null)}
+      />
+
+      <footer className="border-t border-border/50 pt-3 text-center text-[11px] text-muted-foreground">
+        Projections are statistical estimates, not official FPL advice. Public team IDs are
+        read-only; no FPL password or cookie is ever requested.
+      </footer>
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <DashboardNavigationProvider>
+      <DashboardShell>
+        <PlannerWorkspace />
+      </DashboardShell>
+    </DashboardNavigationProvider>
+  );
+}
+
+export default App;
