@@ -29,15 +29,25 @@ htmlcov/
 .env.*
 !.env.example
 !backend/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+secrets/
 
 # Node & Frontend build artifacts
 node_modules/
 dist/
 frontend/dist/
 frontend/.vite/
+coverage/
+frontend/coverage/
+.eslintcache
 *.tsbuildinfo
 playwright-report/
 test-results/
+*.bak
 
 # OS & Editor files
 .DS_Store
