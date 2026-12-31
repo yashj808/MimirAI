@@ -28,7 +28,8 @@ class Settings(BaseSettings):
     fpl_base_url: str = "https://fantasy.premierleague.com/api"
     fpl_request_timeout_seconds: float = 10.0
     fpl_max_retries: int = 3
-    refresh_interval_minutes: int = 15
+    refresh_interval_minutes: int = 300
+    post_deadline_refresh_delay_seconds: int = 180
     entry_cache_ttl_days: int = 7
     enable_auto_refresh: bool = True
     parser_version: str = "0.1.0"
@@ -55,9 +56,9 @@ class Settings(BaseSettings):
 
     @property
     def dev_endpoints_enabled(self) -> bool:
-        if self.enable_dev_endpoints is not None:
-            return self.enable_dev_endpoints
-        return not self.is_production
+        if self.environment != "development":
+            return False
+        return self.enable_dev_endpoints is True
 
 
 settings = Settings()

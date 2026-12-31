@@ -158,23 +158,35 @@ def get_system_architecture(
             label="React + Vite + Gridline UI",
             layer="client",
             status="ok",
-            description="Interactive GW1-GW38 Pitch, Homescreen (fpl_id import), Fixture Ticker, Players Pool, and Transfer Lab.",
-            metrics_summary="Routes: /, /fixtures, /players",
+            description=(
+                "Dark-first GW1–GW38 Transfer Planner: VisualPitch (face-only avatars, YC flags, "
+                "live transfer-out bank recalc, GW deadline countdown), ChipsBar, Dashboard FDR, "
+                "DraftsModal (2 slots, exits on refresh), Recommender, Fixtures, Players, Team Insights, "
+                "Privacy Policy, Cookie Banner, Consent-Gated Analytics, Custom 404 & Mobile Sticky CTA."
+            ),
+            metrics_summary="Routes: /, /recommender, /fixtures, /players, /team-insights, /privacy, 404",
         ),
         ArchitectureNode(
             id="localstorage",
             label="Browser localStorage",
             layer="client",
             status="ok",
-            description="Persists active squad, per-GW transfers, chips, watchlist, and Custom FDR (overall/attack/defence) without requiring accounts.",
-            metrics_summary="Key: fpl_planner_v2_state (JSON)",
+            description=(
+                "Persists active squad, per-GW transfers/swaps/captains/chips, watchlist, "
+                "Custom FDR (overall/attack/defence), and up to 2 isolated saved drafts "
+                "(active draft resets on page refresh)."
+            ),
+            metrics_summary="Keys: fpl_planner_v2_state, fpl_planner_v2_drafts",
         ),
         ArchitectureNode(
             id="api",
             label="FastAPI /api/v1 Router",
             layer="backend",
             status="ok",
-            description="Typed Pydantic v2 request validation, CORS middleware, error status mapping (400/404/502/503), and OpenAPI schema.",
+            description=(
+                "Pydantic v2 validation, OWASP security headers, 256 KB body limit, sliding-window "
+                "rate limiter, CORS allowlist, HttpOnly mimir_sid session cookie, and OpenAPI schema."
+            ),
             metrics_summary=f"{len(routes)} registered endpoints",
         ),
         ArchitectureNode(
@@ -182,39 +194,70 @@ def get_system_architecture(
             label="FPL Rules Engine",
             layer="service",
             status="ok",
-            description="Enforces 15-player quotas (2/5/5/3), max 3 per club, starting XI formation, selling price math, FT rollover (1-5), hits (-4), and chips.",
-            metrics_summary="SeasonRules (GW1-GW38)",
+            description=(
+                "Enforces 15-player quotas (2/5/5/3), max 3 per club, starting XI formation, "
+                "selling price math, modern 5-FT rollover (WC/FH preservation), hits (-4), "
+                "chips, and PL yellow-card suspension thresholds (5/GW19, 10/GW32, 15/GW38)."
+            ),
+            metrics_summary="SeasonRules (GW1–GW38 · 5-FT · YC Flags)",
         ),
         ArchitectureNode(
             id="projection",
             label="Projection & Matchup Service",
             layer="service",
             status="ok",
-            description="xP model blending expected minutes, shrunk xG/xA per 90, clean-sheet odds, fixture difficulty, and tactical matchup context.",
-            metrics_summary="Outputs: xP, [low, high], drivers, components",
+            description=(
+                "xP model blending expected minutes, shrunk xG/xA per 90, clean-sheet odds, "
+                "fixture difficulty, and tactical matchup context (pros, cons, verdict & conclusion)."
+            ),
+            metrics_summary="Outputs: xP, [low, high], drivers, matchup verdict",
+        ),
+        ArchitectureNode(
+            id="insights",
+            label="Team Insights & Recommender",
+            layer="service",
+            status="ok",
+            description=(
+                "GW1–GW38 Team Insights rankings (Best Attack projected goals & Best Defence "
+                "clean-sheet % with PL club crests) and Transfer Recommender (6-GW roadmap & EO% impact)."
+            ),
+            metrics_summary="/team-insights & /plans/recommend",
         ),
         ArchitectureNode(
             id="optimizer",
             label="Full-Season Optimizer",
             layer="service",
             status="ok",
-            description="Precomputes horizon projections (GW1-GW38), enumerates legal 0-2 transfer plans, selects optimal XI + captain per GW, and ranks by net xP.",
+            description=(
+                "Precomputes horizon projections (GW1–GW38), enumerates legal 0–2 transfer plans, "
+                "selects optimal XI + captain per GW, and ranks candidates by net xP."
+            ),
             metrics_summary="Bounded search + legality validation",
         ),
         ArchitectureNode(
             id="refresh",
-            label="Refresh Worker & Auto-Refresh",
+            label="Refresh Worker & Deadline Sync",
             layer="ingestion",
             status="stale" if meta.is_stale else "ok",
-            description="Startup + periodic background loop normalizing bootstrap-static, fixtures, and element-summary with exponential backoff.",
-            metrics_summary=f"Auto: {'ON' if settings.enable_auto_refresh else 'OFF'} ({settings.refresh_interval_minutes}m)",
+            description=(
+                "Startup + 5-hour background loop plus backend-only post-deadline sync "
+                f"(triggers {settings.post_deadline_refresh_delay_seconds}s after Gameweek.deadline_at) "
+                "with bounded retries and exponential backoff."
+            ),
+            metrics_summary=(
+                f"Auto: {'ON' if settings.enable_auto_refresh else 'OFF'} "
+                f"({settings.refresh_interval_minutes}m + deadline+{settings.post_deadline_refresh_delay_seconds}s)"
+            ),
         ),
         ArchitectureNode(
             id="sqlite",
-            label="SQLite (SQLAlchemy ORM)",
+            label="SQLite (WAL + SQLAlchemy)",
             layer="storage",
             status="ok",
-            description="Normalized local snapshot store with stale-cache fallback and null preservation (never coercing unknown stats to 0).",
+            description=(
+                "Normalized snapshot store with stale-cache fallback, null preservation, and "
+                "7-day session-scoped EntrySquadCache (mimir_sid, calc_version, post-deadline auto-resync)."
+            ),
             metrics_summary=f"{metrics.players} players · {metrics.fixtures} fixtures · {metrics.data_snapshots} snapshots",
         ),
         ArchitectureNode(
@@ -232,10 +275,10 @@ def get_system_architecture(
             id="fe-ls",
             source="frontend",
             target="localstorage",
-            label="Persist Client Plan & Custom FDR",
+            label="Persist Client Plan, Drafts & Custom FDR",
             protocol="Browser Storage API (JSON)",
-            input_format="StoredPlannerState { squad, transfersByGw, chipsByGw, watchlistIds, customFdr }",
-            output_format="Hydrated state on mount + live ComputedGwState per GW1..GW38",
+            input_format="StoredPlannerState { squad, transfersByGw, chipsByGw, swapsByGw, captainByGw, watchlistIds, customFdr } + StoredDraftsEnvelope (2 slots)",
+            output_format="Hydrated state on mount (exits active draft on refresh) + live ComputedGwState per GW1..GW38",
         ),
         ArchitectureEdge(
             id="fe-api",
@@ -243,17 +286,17 @@ def get_system_architecture(
             target="api",
             label="Client Requests & Live Telemetry",
             protocol="HTTP / REST JSON",
-            input_format="GET /meta, /players, /fixtures, /entries/{id}/squad, /projections?gameweek=N | POST /plans/optimize, /meta/refresh",
-            output_format="Typed JSON envelopes with { data_as_of: ISO-8601, is_stale: bool } + domain payloads",
+            input_format="GET /meta, /players, /players/{id}/insights, /fixtures (with GW deadlines), /team-insights, /entries/active, /entries/{id}/squad, /projections?gameweek=N | POST /plans/optimize, /plans/recommend",
+            output_format="Typed JSON envelopes with { data_as_of: ISO-8601, is_stale: bool } + domain payloads (HttpOnly mimir_sid cookie)",
         ),
         ArchitectureEdge(
             id="api-rules",
             source="api",
             target="rules",
-            label="Validate Squad & Apply Transfers",
+            label="Validate Squad, FT Rollover & YC Rules",
             protocol="Python Service Call",
-            input_format="(SquadState, TransferMove[], players_by_id, active_chip?)",
-            output_format="(next_squad: SquadState, ft_used: int, hit_cost: int, rejection_reasons: str[])",
+            input_format="(SquadState, TransferMove[], players_by_id, active_chip?, yellow_cards, gameweek)",
+            output_format="(next_squad: SquadState, ft_used: int, hit_cost: int, yellow_card_risk, rejection_reasons: str[])",
         ),
         ArchitectureEdge(
             id="api-proj",
@@ -262,7 +305,16 @@ def get_system_architecture(
             label="Compute Per-GW Player xP & Matchups",
             protocol="Python Service Call",
             input_format="(Player, gameweek: int, Fixture[], recent_stats: PlayerGameweekStat[], teams_by_id)",
-            output_format="PlayerProjection { expected_points, expected_minutes, range: [lo, hi], drivers[], components }",
+            output_format="PlayerProjection { expected_points, expected_minutes, range: [lo, hi], drivers[], components } + MatchupContext",
+        ),
+        ArchitectureEdge(
+            id="api-insights",
+            source="api",
+            target="insights",
+            label="Rank Team Attack/Defence & Recommend Transfers",
+            protocol="Python Service Call",
+            input_format="(gameweek: 1..38, Fixture[], Team[], Player[]) | (SquadState, risk_profile, horizon)",
+            output_format="TeamInsightsResponse { attack_rankings[], defence_rankings[] } | TransferRecommendResponse { verdict, eo_impact, roadmap[] }",
         ),
         ArchitectureEdge(
             id="api-opt",
@@ -277,10 +329,10 @@ def get_system_architecture(
             id="api-db",
             source="api",
             target="sqlite",
-            label="Read Active Season Snapshots",
+            label="Read Active Season & Session Entry Cache",
             protocol="SQLAlchemy 2.0 ORM (SQL)",
-            input_format="SELECT Season, Gameweek, Team, Player, Fixture, PlayerGameweekStat, DataSnapshot",
-            output_format="Normalized ORM rows (prices in integer tenths, e.g. 65 = £6.5m; NULL preserved)",
+            input_format="SELECT/UPSERT Season, Gameweek (deadline_at), Team, Player, Fixture, PlayerGameweekStat, DataSnapshot, EntrySquadCache",
+            output_format="Normalized ORM rows (prices in integer tenths, e.g. 65 = £6.5m; NULL preserved; 7-day TTL cache)",
         ),
         ArchitectureEdge(
             id="api-fpl",
@@ -289,13 +341,13 @@ def get_system_architecture(
             label="On-Demand Public Entry & Live Reads",
             protocol="HTTPS JSON (httpx AsyncClient)",
             input_format="GET /entry/{id}/, /entry/{id}/history/, /entry/{id}/event/{gw}/picks/, /event/{gw}/live/",
-            output_format="Public JSON -> mapped to EntrySquadResponse (404 on missing ID, 502 on upstream error)",
+            output_format="Public JSON -> mapped to EntrySquadResponse (5-FT rollover + chips; 404 on missing ID, 502 on upstream error)",
         ),
         ArchitectureEdge(
             id="refresh-fpl",
             source="refresh",
             target="fpl_api",
-            label="Scheduled & Manual Upstream Pull",
+            label="5h Scheduled & Post-Deadline Pull",
             protocol="HTTPS JSON (Retries + Exponential Backoff)",
             input_format="GET /bootstrap-static/, /fixtures/, /element-summary/{fpl_id}/",
             output_format="Validated raw dicts/lists (FPLAdapterError on schema drift or timeout)",
@@ -314,13 +366,14 @@ def get_system_architecture(
     mermaid = "\n".join(
         [
             "flowchart LR",
-            '    FE["React + Vite + Gridline UI"] <--> LS["localStorage (Plans & Custom FDR)"]',
-            '    FE -->|REST /api/v1| API["FastAPI Service"]',
-            '    API --> Rules["Rules Engine (Quotas, Budget, Chips)"]',
-            '    API --> Proj["Projection & Matchup Service"]',
-            '    API --> Opt["Full-Season Optimizer (GW1-GW38)"]',
-            f'    API --> DB["SQLite ({metrics.players} players, {metrics.fixtures} fixtures)"]',
-            '    Refresh["Refresh Worker & Auto-Refresh Loop"] -->|Retries + Backoff| FPL["Public FPL API (Read-Only)"]',
+            '    FE["React + Vite + Gridline UI (5 Routes · Drafts · Deadline KPI)"] <--> LS["localStorage (Plans, 2 Drafts & Custom FDR)"]',
+            '    FE -->|REST /api/v1 + mimir_sid| API["FastAPI Service (Security + Rate Limit)"]',
+            '    API --> Rules["Rules Engine (Quotas, 5-FT, Chips, YC GW19/32/38)"]',
+            '    API --> Proj["Projection & Tactical Matchup Service"]',
+            '    API --> Insights["Team Insights & Transfer Recommender"]',
+            '    API --> Opt["Full-Season Optimizer (GW1–GW38)"]',
+            f'    API --> DB["SQLite WAL ({metrics.players} players, {metrics.fixtures} fixtures, EntryCache)"]',
+            f'    Refresh["Refresh Worker ({settings.refresh_interval_minutes}m + Post-Deadline Sync)"] -->|Retries + Backoff| FPL["Public FPL API (Read-Only)"]',
             "    Refresh -->|Normalized Snapshots| DB",
         ]
     )

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
 
@@ -13,7 +14,7 @@ from app.api.dev_architecture import dev_router
 from app.api.v1 import api_router
 from app.api.v1.entries import purge_expired_entry_cache
 from app.config import settings
-from app.db.models import DataSnapshot
+from app.db.models import DataSnapshot, Gameweek, Season
 from app.db.session import SessionLocal, get_db, init_db
 from app.schemas.meta import HealthResponse
 from app.security import (
@@ -31,31 +32,132 @@ logging.basicConfig(
 logger = logging.getLogger("mimirai.api")
 
 
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _load_scheduler_state(db: Session) -> tuple[DataSnapshot | None, list[Gameweek]]:
+    latest_ok = db.scalar(
+        select(DataSnapshot)
+        .where(DataSnapshot.status == "ok")
+        .order_by(desc(DataSnapshot.fetched_at))
+        .limit(1)
+    )
+    season = db.scalar(select(Season).where(Season.name == settings.season_name))
+    season_gws = (
+        list(
+            db.scalars(
+                select(Gameweek).where(
+                    Gameweek.season_id == season.id,
+                    Gameweek.deadline_at.is_not(None),
+                )
+            ).all()
+        )
+        if season is not None
+        else []
+    )
+    return latest_ok, season_gws
+
+
+async def _run_refresh_cycle(
+    db: Session,
+    *,
+    now: datetime | None = None,
+    triggered_deadlines: set[tuple[int, datetime]] | None = None,
+    refresh_fn: Callable[[Session], Awaitable[DataSnapshot]] | None = None,
+) -> float:
+    """Run one background refresh evaluation cycle and return seconds until next wake."""
+    current_now = _as_utc(now or datetime.now(timezone.utc))
+    purge_expired_entry_cache(db, now=current_now)
+
+    interval = timedelta(minutes=max(1, settings.refresh_interval_minutes))
+    delay = timedelta(seconds=max(0, settings.post_deadline_refresh_delay_seconds))
+    triggered_set = triggered_deadlines if triggered_deadlines is not None else set()
+
+    latest_ok, season_gws = _load_scheduler_state(db)
+
+    periodic_due = latest_ok is None or (current_now - _as_utc(latest_ok.fetched_at)) >= interval
+    deadline_due = False
+    due_dl_key: tuple[int, datetime] | None = None
+
+    passed = [gw for gw in season_gws if gw.deadline_at is not None and _as_utc(gw.deadline_at) <= current_now]
+    if passed:
+        latest_passed = max(
+            passed,
+            key=lambda gw: (_as_utc(gw.deadline_at), gw.number),  # type: ignore[arg-type]
+        )
+        dl_utc = _as_utc(latest_passed.deadline_at)  # type: ignore[arg-type]
+        dl_key = (latest_passed.number, dl_utc)
+        trigger_at = dl_utc + delay
+        already_satisfied = (dl_key in triggered_set) or (
+            latest_ok is not None and _as_utc(latest_ok.fetched_at) >= trigger_at
+        )
+        if not already_satisfied and current_now >= trigger_at:
+            deadline_due = True
+            due_dl_key = dl_key
+
+    if periodic_due or deadline_due:
+        fn = refresh_fn or refresh_fpl_data
+        await fn(db)
+        if deadline_due and due_dl_key is not None and triggered_deadlines is not None:
+            triggered_deadlines.add(due_dl_key)
+        latest_ok, season_gws = _load_scheduler_state(db)
+        eval_now = current_now if now is not None else datetime.now(timezone.utc)
+    else:
+        eval_now = current_now
+
+    # Catch up immediately if a passed deadline became due while a prior refresh was running
+    eval_passed = [gw for gw in season_gws if gw.deadline_at is not None and _as_utc(gw.deadline_at) <= eval_now]
+    if eval_passed:
+        eval_latest_passed = max(
+            eval_passed,
+            key=lambda gw: (_as_utc(gw.deadline_at), gw.number),  # type: ignore[arg-type]
+        )
+        eval_dl_utc = _as_utc(eval_latest_passed.deadline_at)  # type: ignore[arg-type]
+        eval_dl_key = (eval_latest_passed.number, eval_dl_utc)
+        eval_trigger_at = eval_dl_utc + delay
+        eval_satisfied = (eval_dl_key in triggered_set) or (
+            latest_ok is not None and _as_utc(latest_ok.fetched_at) >= eval_trigger_at
+        )
+        if eval_trigger_at <= eval_now and not eval_satisfied:
+            return 1.0
+
+    if latest_ok is not None and _as_utc(latest_ok.fetched_at) + interval > eval_now:
+        periodic_next = _as_utc(latest_ok.fetched_at) + interval
+    else:
+        periodic_next = eval_now + interval
+
+    future_dl_triggers = [
+        _as_utc(gw.deadline_at) + delay
+        for gw in season_gws
+        if gw.deadline_at is not None
+        and (_as_utc(gw.deadline_at) + delay) > eval_now
+        and (gw.number, _as_utc(gw.deadline_at)) not in triggered_set
+    ]
+    next_dl_trigger = min(future_dl_triggers, default=None)
+
+    next_wake = min(periodic_next, next_dl_trigger) if next_dl_trigger is not None else periodic_next
+    return max(1.0, (next_wake - eval_now).total_seconds())
+
+
 async def _background_refresh_loop() -> None:
-    """Keep live FPL data fresh on startup and every refresh_interval_minutes."""
-    interval = max(1, settings.refresh_interval_minutes) * 60
+    """Keep live FPL data fresh on startup, every refresh_interval_minutes, and post-deadline."""
+    triggered_deadlines: set[tuple[int, datetime]] = set()
     while True:
+        sleep_seconds = max(1, settings.refresh_interval_minutes) * 60.0
         try:
             with SessionLocal() as db:
-                purge_expired_entry_cache(db)
-                latest_ok = db.scalar(
-                    select(DataSnapshot)
-                    .where(DataSnapshot.status == "ok")
-                    .order_by(desc(DataSnapshot.fetched_at))
-                    .limit(1)
+                sleep_seconds = await _run_refresh_cycle(
+                    db,
+                    triggered_deadlines=triggered_deadlines,
                 )
-                now = datetime.now(timezone.utc)
-                needs_refresh = latest_ok is None
-                if latest_ok is not None:
-                    fetched = latest_ok.fetched_at
-                    if fetched.tzinfo is None:
-                        fetched = fetched.replace(tzinfo=timezone.utc)
-                    needs_refresh = (now - fetched) >= timedelta(minutes=settings.refresh_interval_minutes)
-                if needs_refresh:
-                    await refresh_fpl_data(db)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             logger.exception("Background FPL refresh loop encountered an error")
-        await asyncio.sleep(interval)
+        await asyncio.sleep(sleep_seconds)
 
 
 @asynccontextmanager

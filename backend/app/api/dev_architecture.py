@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
 from app.api.v1.meta import get_system_architecture
+from app.config import settings
 from app.db.session import get_db
 from app.schemas.meta import SystemArchitectureResponse
 
@@ -130,7 +131,7 @@ ARCHITECTURE_HTML = """<!doctype html>
       <h2>Interactive Information &amp; Data Flow Diagram</h2>
       <div class="sub">Click any system block to filter its connected flows, or click any I/O arrow badge to inspect exact Input → Output formats.</div>
       <div class="svg-box">
-        <svg id="arch-svg" viewBox="0 0 1320 570" role="region" aria-label="System Architecture and Data Flow Diagram"></svg>
+        <svg id="arch-svg" viewBox="0 0 1320 655" role="region" aria-label="System Architecture and Data Flow Diagram"></svg>
       </div>
       <div id="inspector" class="inspector" aria-label="Selected Data Flow I/O Contract"></div>
     </section>
@@ -174,15 +175,16 @@ ARCHITECTURE_HTML = """<!doctype html>
 
   <script>
     const NODE_LAYOUTS = {
-      frontend:     { x: 20,   y: 110, w: 235, h: 108 },
-      localstorage: { x: 20,   y: 315, w: 235, h: 108 },
-      api:          { x: 365,  y: 205, w: 235, h: 112 },
-      rules:        { x: 710,  y: 78,  w: 245, h: 92 },
-      projection:   { x: 710,  y: 186, w: 245, h: 92 },
-      optimizer:    { x: 710,  y: 294, w: 245, h: 92 },
-      refresh:      { x: 710,  y: 402, w: 245, h: 94 },
-      sqlite:       { x: 1065, y: 120, w: 235, h: 110 },
-      fpl_api:      { x: 1065, y: 335, w: 235, h: 110 },
+      frontend:     { x: 20,   y: 135, w: 235, h: 112 },
+      localstorage: { x: 20,   y: 355, w: 235, h: 112 },
+      api:          { x: 365,  y: 245, w: 235, h: 116 },
+      rules:        { x: 710,  y: 58,  w: 245, h: 88 },
+      projection:   { x: 710,  y: 162, w: 245, h: 88 },
+      insights:     { x: 710,  y: 266, w: 245, h: 88 },
+      optimizer:    { x: 710,  y: 370, w: 245, h: 88 },
+      refresh:      { x: 710,  y: 474, w: 245, h: 90 },
+      sqlite:       { x: 1065, y: 150, w: 235, h: 114 },
+      fpl_api:      { x: 1065, y: 385, w: 235, h: 114 },
     };
     const LAYER_COLORS = {
       client: "#0ab1ba", backend: "#6366f1", service: "#10b981",
@@ -203,7 +205,7 @@ ARCHITECTURE_HTML = """<!doctype html>
         return { d: `M ${x1} ${y1} C ${x1} ${topY}, ${x2} ${topY}, ${x2} ${y2}`, mx: (x1 + x2) / 2, my: topY + 6 };
       }
       if (edgeId === "api-fpl") {
-        const x1 = src.x + src.w / 2, y1 = src.y + src.h, x2 = dst.x + dst.w / 2, y2 = dst.y + dst.h, botY = 540;
+        const x1 = src.x + src.w / 2, y1 = src.y + src.h, x2 = dst.x + dst.w / 2, y2 = dst.y + dst.h, botY = 620;
         return { d: `M ${x1} ${y1} C ${x1} ${botY}, ${x2} ${botY}, ${x2} ${y2}`, mx: (x1 + x2) / 2, my: botY - 4 };
       }
       if (Math.abs(src.x - dst.x) < 40) {
@@ -406,6 +408,8 @@ ARCHITECTURE_HTML = """<!doctype html>
 @dev_router.get("/architecture", response_class=HTMLResponse, include_in_schema=False)
 def get_dev_architecture_page() -> HTMLResponse:
     """Standalone developer observability UI for system architecture & block-to-block I/O flows."""
+    if not settings.dev_endpoints_enabled:
+        raise HTTPException(status_code=404, detail="Not found.")
     return HTMLResponse(content=ARCHITECTURE_HTML)
 
 
