@@ -23,7 +23,7 @@ It imports a public FPL squad (read-only by Team ID) or accepts manual squad ent
 ## Security & Information Hygiene
 
 - **Read-only public FPL data:** Never requests, transmits, or stores FPL passwords, login credentials, or user accounts.
-- **Production hardening (`FPL_ENV=production`):** Disables `/docs`, `/redoc`, `/openapi.json`, `/dev/architecture`, and `/api/v1/meta/architecture` (`404`); enforces OWASP security headers + HSTS, 256 KB request body limit, sliding-window rate limiting, explicit CORS allowlists, sanitized `5xx` and `stale_reason` error responses, and zero internal stack traces or database details in user-facing UI.
+- **Fail-closed developer endpoints & production hardening (`FPL_ENVIRONMENT=production`):** `/docs`, `/redoc`, `/openapi.json`, `/dev/architecture`, `/dev/architecture/data`, and `/api/v1/meta/architecture` are **disabled (`404`) by default everywhere**, can only be opted in locally with `FPL_ENABLE_DEV_ENDPOINTS=true` while `FPL_ENVIRONMENT=development`, and are always blocked in `staging` and `production`. Production enforces OWASP security headers + HSTS, 256 KB request body limit, sliding-window rate limiting, explicit CORS allowlists, sanitized `5xx` and `stale_reason` responses, and zero internal stack traces or database details in user-facing UI.
 - **Privacy-first analytics:** Zero analytics events are recorded before explicit opt-in or after decline; no third-party tracking scripts or hardcoded secrets.
 
 ---
