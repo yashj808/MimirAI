@@ -10,9 +10,24 @@ RiskProfile = Literal["safe", "balanced", "differential"]
 
 
 def _validate_chip_gameweeks(chips: dict[int, ChipType]) -> dict[int, ChipType]:
-    for gw in chips:
+    seen_per_half: set[tuple[int, ChipType]] = set()
+    free_hit_gws: list[int] = []
+    for gw, chip in sorted(chips.items()):
         if gw < 1 or gw > 38:
             raise ValueError(f"Chip gameweek {gw} must be between 1 and 38.")
+        half = 1 if gw <= 19 else 2
+        if (half, chip) in seen_per_half:
+            raise ValueError(
+                f"Chip '{chip}' can only be played once in half {half} (GW{'1-19' if half == 1 else '20-38'})."
+            )
+        seen_per_half.add((half, chip))
+        if chip == "free_hit":
+            free_hit_gws.append(gw)
+    for i in range(1, len(free_hit_gws)):
+        if free_hit_gws[i] == free_hit_gws[i - 1] + 1:
+            raise ValueError(
+                f"Free Hit cannot be played in consecutive gameweeks (GW{free_hit_gws[i - 1]} and GW{free_hit_gws[i]})."
+            )
     return chips
 
 

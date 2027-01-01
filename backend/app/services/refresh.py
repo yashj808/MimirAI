@@ -178,6 +178,7 @@ def normalize_and_store_snapshot(
         player.web_name = web_name
         player.position = POSITION_MAP[el_type]
         player.price = now_cost
+        player.cost_change_start = _parse_int(raw_el.get("cost_change_start"))
         player.availability = str(raw_el.get("status") or "a")
         player.chance_of_playing_next_round = _parse_int(raw_el.get("chance_of_playing_next_round"))
         player.selected_by_percent = _parse_float(raw_el.get("selected_by_percent"))

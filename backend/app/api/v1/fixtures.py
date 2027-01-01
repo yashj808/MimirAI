@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -7,9 +8,17 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db.models import DataSnapshot, Fixture, Gameweek, Season, Team
 from app.db.session import get_db
-from app.schemas.fixtures import FixtureOut, FixturesResponse
+from app.schemas.fixtures import FixtureOut, FixturesResponse, GameweekOut
 
 router = APIRouter()
+
+
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 @router.get("/fixtures", response_model=FixturesResponse)
@@ -31,6 +40,31 @@ def list_fixtures(
 
     teams = {t.id: t.short_name for t in db.scalars(team_stmt).all()}
     gws = {g.id: g.number for g in db.scalars(gw_stmt).all()}
+
+    if season is None:
+        gameweeks_out: list[GameweekOut] = []
+    else:
+        gw_rows = db.scalars(
+            select(Gameweek)
+            .where(
+                Gameweek.season_id == season.id,
+                Gameweek.number >= 1,
+                Gameweek.number <= settings.total_gameweeks,
+            )
+            .order_by(Gameweek.number.asc())
+        ).all()
+        gameweeks_out = [
+            GameweekOut(
+                number=gw.number,
+                name=gw.name,
+                deadline_at=_as_utc(gw.deadline_at),
+                status=gw.status,
+                is_current=gw.is_current,
+                is_next=gw.is_next,
+                finished=gw.finished,
+            )
+            for gw in gw_rows
+        ]
 
     effective_start = start_gw
     if effective_start is None:
@@ -80,8 +114,9 @@ def list_fixtures(
 
     return FixturesResponse(
         fixtures=filtered,
+        gameweeks=gameweeks_out,
         start_gameweek=effective_start,
         end_gameweek=effective_end,
-        data_as_of=latest_ok.fetched_at if latest_ok else None,
+        data_as_of=_as_utc(latest_ok.fetched_at if latest_ok else None),
         is_stale=is_stale,
     )

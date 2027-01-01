@@ -53,6 +53,7 @@ def _migrate_entry_squad_cache(conn) -> None:
         "gameweek",
         "squad_json",
         "used_chips_json",
+        "calc_version",
         "cached_at",
         "expires_at",
     }
@@ -93,6 +94,7 @@ def _migrate_entry_squad_cache(conn) -> None:
         else "'default'"
     )
     used_chips_expr = "COALESCE(used_chips_json, '[]')" if "used_chips_json" in cols else "'[]'"
+    calc_version_expr = "COALESCE(calc_version, 1)" if "calc_version" in cols else "1"
     if "cached_at" in cols:
         cached_at_expr = "cached_at"
     elif "fetched_at" in cols:
@@ -127,6 +129,7 @@ def _migrate_entry_squad_cache(conn) -> None:
                 gameweek INTEGER NOT NULL,
                 squad_json TEXT NOT NULL,
                 used_chips_json TEXT NOT NULL DEFAULT '[]',
+                calc_version INTEGER NOT NULL DEFAULT 1,
                 cached_at DATETIME NOT NULL,
                 expires_at DATETIME NOT NULL,
                 PRIMARY KEY (id),
@@ -147,6 +150,7 @@ def _migrate_entry_squad_cache(conn) -> None:
                 gameweek,
                 squad_json,
                 used_chips_json,
+                calc_version,
                 cached_at,
                 expires_at
             )
@@ -159,6 +163,7 @@ def _migrate_entry_squad_cache(conn) -> None:
                 gameweek,
                 squad_json,
                 used_chips_json,
+                calc_version,
                 cached_at,
                 expires_at
             FROM (
@@ -171,6 +176,7 @@ def _migrate_entry_squad_cache(conn) -> None:
                     gameweek,
                     squad_json,
                     {used_chips_expr} AS used_chips_json,
+                    {calc_version_expr} AS calc_version,
                     {cached_at_expr} AS cached_at,
                     {expires_at_expr} AS expires_at,
                     ROW_NUMBER() OVER (
@@ -229,6 +235,8 @@ def init_db(target_engine: Engine | None = None) -> None:
                     if "away_score" not in cols:
                         conn.execute(text("ALTER TABLE fixtures ADD COLUMN away_score INTEGER"))
                 elif table == "players":
+                    if "cost_change_start" not in cols:
+                        conn.execute(text("ALTER TABLE players ADD COLUMN cost_change_start INTEGER"))
                     if "yellow_cards" not in cols:
                         conn.execute(text("ALTER TABLE players ADD COLUMN yellow_cards INTEGER NOT NULL DEFAULT 0"))
                     if "red_cards" not in cols:

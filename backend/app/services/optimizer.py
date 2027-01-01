@@ -167,6 +167,7 @@ def _score_candidate(
         )
 
         if pre_fh_squad is not None:
+            pre_fh_squad.free_transfers = current_squad.free_transfers
             current_squad = pre_fh_squad
 
     gross_xp = round(gross_xp, 2)

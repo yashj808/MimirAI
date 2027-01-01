@@ -1,10 +1,33 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, TypeDecorator, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+
+class UTCDateTime(TypeDecorator):
+    """Store UTC datetimes consistently across SQLite (naive UTC) and TZ-aware SQL dialects."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: Optional[datetime], dialect) -> Optional[datetime]:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        else:
+            value = value.astimezone(timezone.utc)
+        return value.replace(tzinfo=None) if dialect.name == "sqlite" else value
+
+    def process_result_value(self, value: Optional[datetime], dialect) -> Optional[datetime]:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class Season(Base):
@@ -24,7 +47,7 @@ class Gameweek(Base):
     season_id: Mapped[int] = mapped_column(ForeignKey("seasons.id"), nullable=False, index=True)
     number: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String(32), nullable=False)
-    deadline_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    deadline_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="upcoming", nullable=False)
     is_current: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_next: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -66,6 +89,7 @@ class Player(Base):
     web_name: Mapped[str] = mapped_column(String(64), nullable=False)
     position: Mapped[str] = mapped_column(String(8), nullable=False, index=True)  # GKP, DEF, MID, FWD
     price: Mapped[int] = mapped_column(Integer, nullable=False)  # tenths of a million (65 = £6.5m)
+    cost_change_start: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     availability: Mapped[str] = mapped_column(String(16), default="a", nullable=False)
     chance_of_playing_next_round: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     selected_by_percent: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
@@ -148,6 +172,7 @@ class EntrySquadCache(Base):
     gameweek: Mapped[int] = mapped_column(Integer, nullable=False)
     squad_json: Mapped[str] = mapped_column(Text, nullable=False)
     used_chips_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    calc_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     cached_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
 

@@ -111,6 +111,12 @@ class FPLClient:
             raise FPLAdapterError(f"entry/{entry_id}/event/{gameweek}/picks payload is invalid")
         return data
 
+    async def fetch_entry_transfers(self, entry_id: int) -> list[dict[str, Any]]:
+        data = await self._get_json(f"/entry/{entry_id}/transfers/")
+        if not isinstance(data, list):
+            raise FPLAdapterError(f"entry/{entry_id}/transfers payload is invalid")
+        return data
+
     async def fetch_event_live(self, gameweek: int) -> dict[str, Any]:
         data = await self._get_json(f"/event/{gameweek}/live/")
         if not isinstance(data, dict) or "elements" not in data or not isinstance(data["elements"], list):

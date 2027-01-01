@@ -185,6 +185,7 @@ def simulate_plan(
         breakdowns.append(bd)
 
         if pre_fh_squad is not None:
+            pre_fh_squad.free_transfers = current_squad.free_transfers
             current_squad = pre_fh_squad
 
     return True, [], current_squad, total_hits, breakdowns
