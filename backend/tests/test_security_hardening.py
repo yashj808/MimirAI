@@ -62,19 +62,37 @@ def test_sliding_window_rate_limiter_enforces_limit() -> None:
 def test_production_mode_disables_dev_endpoints_and_sets_hsts(
     db_session: Session, monkeypatch
 ) -> None:
-    monkeypatch.setattr(settings, "environment", "production")
+    # 1. Default development mode is fail-closed when enable_dev_endpoints is unset
+    monkeypatch.setattr(settings, "environment", "development")
     monkeypatch.setattr(settings, "enable_dev_endpoints", None)
-    app = create_app()
-    app.dependency_overrides[get_db] = lambda: db_session
+    default_app = create_app()
+    default_app.dependency_overrides[get_db] = lambda: db_session
+    with TestClient(default_app) as tc_default:
+        assert tc_default.get("/docs").status_code == 404
+        assert tc_default.get("/redoc").status_code == 404
+        assert tc_default.get("/openapi.json").status_code == 404
+        assert tc_default.get("/dev/architecture").status_code == 404
+        assert tc_default.get("/dev/architecture/data").status_code == 404
+        assert tc_default.get("/api/v1/meta/architecture").status_code == 404
 
-    with TestClient(app, base_url="https://testserver") as tc:
-        health = tc.get("/health")
-        assert health.status_code == 200
-        assert "max-age=31536000" in (health.headers.get("strict-transport-security") or "")
-        assert tc.get("/docs").status_code == 404
-        assert tc.get("/openapi.json").status_code == 404
-        assert tc.get("/dev/architecture").status_code == 404
-        assert tc.get("/api/v1/meta/architecture").status_code == 404
+    # 2. Staging & production force dev endpoints off even if enable_dev_endpoints=True
+    for env_name in ("staging", "production"):
+        monkeypatch.setattr(settings, "environment", env_name)
+        monkeypatch.setattr(settings, "enable_dev_endpoints", True)
+        app = create_app()
+        app.dependency_overrides[get_db] = lambda: db_session
+
+        with TestClient(app, base_url="https://testserver") as tc:
+            health = tc.get("/health")
+            assert health.status_code == 200
+            if env_name == "production":
+                assert "max-age=31536000" in (health.headers.get("strict-transport-security") or "")
+            assert tc.get("/docs").status_code == 404
+            assert tc.get("/redoc").status_code == 404
+            assert tc.get("/openapi.json").status_code == 404
+            assert tc.get("/dev/architecture").status_code == 404
+            assert tc.get("/dev/architecture/data").status_code == 404
+            assert tc.get("/api/v1/meta/architecture").status_code == 404
 
 
 def test_cross_user_entry_cache_isolation(db_session: Session) -> None:
@@ -193,7 +211,7 @@ def test_legacy_entry_squad_cache_migration_enables_multi_session_isolation(tmp_
 
         with migrated_engine.connect() as conn:
             cols = {row[1] for row in conn.execute(text("PRAGMA table_info('entry_squad_cache')")).fetchall()}
-            assert {"season_id", "session_key", "used_chips_json"}.issubset(cols)
+            assert {"season_id", "session_key", "used_chips_json", "calc_version"}.issubset(cols)
 
             indexes = conn.execute(text("PRAGMA index_list('entry_squad_cache')")).fetchall()
             idx_map = {}
@@ -208,9 +226,9 @@ def test_legacy_entry_squad_cache_migration_enables_multi_session_isolation(tmp_
             assert not any(u and c == ("entry_id",) for u, c in idx_map.values())
 
             legacy_row = conn.execute(
-                text("SELECT session_key, used_chips_json, entry_name FROM entry_squad_cache WHERE entry_id = 99999")
+                text("SELECT session_key, used_chips_json, entry_name, calc_version FROM entry_squad_cache WHERE entry_id = 99999")
             ).one()
-            assert legacy_row == ("default", "[]", "Legacy FC")
+            assert legacy_row == ("default", "[]", "Legacy FC", 1)
 
         TestingSession = sessionmaker(bind=migrated_engine, autoflush=False, autocommit=False)
         session = TestingSession()
