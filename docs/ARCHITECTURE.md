@@ -11,8 +11,8 @@ flowchart LR
         Pitch["VisualPitch (Faces, YC Flags, Live Bank Recalc, GW Deadline KPI) & ChipsBar (GW1–GW38)"]
         Work["DecisionWorkspace (Players, Ticker, Custom FDR, Summary, Transfer Lab)"]
         Pages["Recommender (/recommender), Fixtures (/fixtures), Players (/players), Team Insights (/team-insights), Privacy (/privacy) & Custom 404"]
-        Drawer["PlayerExplainDrawer (xG/xA, Tactical Matchup Context, Custom FDR)"]
-        UX["SEO & Privacy Layer (usePageMetadata, mimirSeoPlugin, CookieBanner, Consent-Gated Analytics, MobileStickyCta)"]
+        Drawer["PlayerExplainDrawer (xG/xA, Tactical Matchup Context, Upcoming Fixture Cards w/ Per-Fixture xP & Custom FDR)"]
+        UX["Shell, SEO & Privacy Layer (Clickable Home Logo, Bottom-Sidebar Theme Switch, Compact Footer Freshness, usePageMetadata, mimirSeoPlugin, CookieBanner, Consent-Gated Analytics, MobileStickyCta)"]
         Store["usePlanStore (localStorage: Normalized Transfers, 2 Saved Drafts [exit on refresh], Watchlist, Custom FDR)"]
     end
 
