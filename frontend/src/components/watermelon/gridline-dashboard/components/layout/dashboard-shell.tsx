@@ -36,19 +36,23 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   function handleThemeChange(dark: boolean) {
     document.documentElement.classList.toggle("dark", dark);
-    localStorage.setItem("theme", dark ? "dark" : "light");
+    try {
+      localStorage.setItem("theme", dark ? "dark" : "light");
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
     setIsDark(dark);
   }
 
   return (
     <TooltipProvider>
-      <div className="gridline-dashboard relative min-h-screen">
-        <AppSidebar />
+      <div className="gridline-dashboard relative min-h-screen overflow-x-clip">
+        <AppSidebar isDark={isDark} onThemeChange={handleThemeChange} />
         <TopNavbar isDark={isDark} onThemeChange={handleThemeChange} />
 
         <main
           aria-label="Page content"
-          className="min-h-screen pt-18 md:pl-17"
+          className="min-h-screen overflow-x-clip pt-14 pb-24 md:pt-0 md:pb-4 md:pl-17"
         >
           {children}
         </main>

@@ -7,7 +7,11 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
 
-import { useDashboardNavigation } from "../navigation";
+import {
+  isKnownDashboardRoute,
+  normalizeDashboardPath,
+  useDashboardNavigation,
+} from "../navigation";
 
 export type NavigationItem = {
   href: string;
@@ -28,8 +32,9 @@ export function SidebarNavigationItem({
   onNavigate,
 }: SidebarNavigationItemProps) {
   const { pathname, navigate } = useDashboardNavigation();
+  const normalizedPath = normalizeDashboardPath(pathname);
   const active =
-    item.href === "/" ? pathname === item.href : pathname.startsWith(item.href);
+    isKnownDashboardRoute(normalizedPath) && normalizedPath === item.href;
   const Icon = item.icon;
   const className = cn(
     buttonVariants({

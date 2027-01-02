@@ -22,10 +22,16 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 import { SidebarToggleIcon } from "../../assets/icons";
 import { Logo } from "../../assets/logo";
+import { DashboardLink } from "../navigation";
 import {
   SidebarNavigationItem,
   type NavigationItem,
@@ -64,7 +70,9 @@ type ThemeProps = {
   onThemeChange: (isDark: boolean) => void;
 };
 
-export function AppSidebar() {
+export function AppSidebar({ isDark, onThemeChange }: ThemeProps) {
+  const nextModeLabel = isDark ? "Switch to light mode" : "Switch to dark mode";
+
   return (
     <aside
       aria-label="Primary navigation"
@@ -72,14 +80,46 @@ export function AppSidebar() {
     >
       <div className="flex w-full flex-col items-center gap-5">
         <div className="flex w-full justify-center border-b border-sidebar-border pb-4">
-          <Logo />
+          <DashboardLink
+            href="/"
+            aria-label="Go to home page"
+            className="rounded-xl transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar"
+          >
+            <Logo />
+          </DashboardLink>
         </div>
 
-        <nav className="flex flex-col items-center gap-4 border-b border-sidebar-border pb-3">
+        <nav className="flex flex-col items-center gap-4">
           {primaryNavigation.map((item) => (
             <SidebarNavigationItem key={item.href} item={item} />
           ))}
         </nav>
+      </div>
+
+      <div className="flex w-full flex-col items-center border-t border-sidebar-border pt-3">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isDark}
+                aria-label={nextModeLabel}
+                onClick={() => onThemeChange(!isDark)}
+                className="flex size-10 items-center justify-center rounded-xl border border-sidebar-border/80 bg-muted/40 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/80 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {isDark ? (
+                  <MoonStar aria-hidden="true" className="size-4.5" strokeWidth={1.6} />
+                ) : (
+                  <SunDim aria-hidden="true" className="size-5" strokeWidth={1.6} />
+                )}
+              </button>
+            }
+          />
+          <TooltipContent side="right" sideOffset={10}>
+            {isDark ? "Dark mode (click for light)" : "Light mode (click for dark)"}
+          </TooltipContent>
+        </Tooltip>
       </div>
     </aside>
   );
@@ -107,7 +147,14 @@ export function MobileNavigation({ isDark, onThemeChange }: ThemeProps) {
       >
         <SheetHeader className="flex-row items-center justify-between gap-3 border-b border-sidebar-border">
           <SheetTitle>
-            <Logo showName compact />
+            <DashboardLink
+              href="/"
+              onClick={() => setOpen(false)}
+              aria-label="Go to home page"
+              className="inline-flex rounded-xl transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar"
+            >
+              <Logo showName compact />
+            </DashboardLink>
           </SheetTitle>
           <SheetClose
             aria-label="Close navigation menu"

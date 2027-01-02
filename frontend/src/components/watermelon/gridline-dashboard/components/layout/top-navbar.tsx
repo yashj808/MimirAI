@@ -1,8 +1,10 @@
-import { ArrowRight, MoonStar, SunDim } from "lucide-react";
+import { MoonStar, SunDim } from "lucide-react";
 
-import { Switch } from "@/components/ui/switch";
-
-import { useDashboardNavigation } from "../navigation";
+import {
+  isKnownDashboardRoute,
+  normalizeDashboardPath,
+  useDashboardNavigation,
+} from "../navigation";
 import { MobileNavigation, primaryNavigation } from "./app-sidebar";
 
 type TopbarProps = {
@@ -10,83 +12,37 @@ type TopbarProps = {
   onThemeChange: (isDark: boolean) => void;
 };
 
-function StatusStrip() {
-  return (
-    <div className="hidden h-6.5 shrink-0 items-center overflow-hidden rounded-md bg-muted font-mono text-xs tracking-tight sm:flex">
-      <span className="flex h-full items-center gap-2 border-r-2 border-sidebar px-2.5 text-primary">
-        <span className="size-1.5 rounded-full bg-primary" />
-        FPL Planner
-      </span>
-      <span className="flex h-full items-center border-r-2 border-sidebar px-2.5 text-emerald-500">
-        GW1–GW38 Horizon
-      </span>
-      <span className="flex h-full items-center px-2.5 text-muted-foreground">
-        Read-Only Public ID
-      </span>
-    </div>
-  );
-}
-
-function DesktopThemeToggle({
-  isDark,
-  onThemeChange,
-}: {
-  isDark: boolean;
-  onThemeChange: (isDark: boolean) => void;
-}) {
-  const ThemeIcon = isDark ? MoonStar : SunDim;
-
-  return (
-    <div className="hidden items-center gap-3 md:flex">
-      <div className="flex items-center gap-1">
-        <ThemeIcon
-          aria-hidden="true"
-          className={isDark ? "size-4" : "size-4.5"}
-          strokeWidth={1.5}
-        />
-        <span>{isDark ? "Dark Mode" : "Light Mode"}</span>
-      </div>
-      <Switch
-        checked={isDark}
-        onCheckedChange={onThemeChange}
-        aria-label={`Switch to ${isDark ? "light" : "dark"} mode`}
-        className="data-unchecked:bg-muted"
-      />
-    </div>
-  );
-}
-
 export function TopNavbar({ isDark, onThemeChange }: TopbarProps) {
   const { pathname } = useDashboardNavigation();
+  const normalizedPath = normalizeDashboardPath(pathname);
+  const matchedNav = primaryNavigation.find((item) => normalizedPath === item.href);
   const activeLabel =
-    primaryNavigation.find((item) =>
-      item.href === "/"
-        ? pathname === item.href
-        : pathname.startsWith(item.href),
-    )?.shortLabel ?? "Dashboard";
+    matchedNav?.shortLabel ??
+    (normalizedPath === "/privacy"
+      ? "Privacy Policy"
+      : isKnownDashboardRoute(normalizedPath)
+        ? "Dashboard"
+        : "Page Not Found");
 
   return (
-    <header className="fixed left-0 right-0 top-0 z-20 flex h-18 items-center justify-between gap-3 border-b border-sidebar-border bg-sidebar px-3 text-sidebar-foreground sm:px-5 md:left-17 md:px-8">
-      <div className="flex min-w-0 items-center gap-3">
+    <header className="fixed left-0 right-0 top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-sidebar-border bg-sidebar px-3 text-sidebar-foreground sm:px-5 md:hidden">
+      <div className="flex min-w-0 items-center gap-2.5">
         <MobileNavigation isDark={isDark} onThemeChange={onThemeChange} />
-        <span className="truncate text-sm font-semibold sm:hidden">
-          {activeLabel}
-        </span>
-        <StatusStrip />
+        <span className="truncate text-sm font-semibold">{activeLabel}</span>
       </div>
 
-      <div className="flex min-w-0 items-center gap-4 font-mono text-xs text-muted-foreground lg:gap-6">
-        <div className="hidden min-w-0 items-center gap-2 lg:flex">
-          <span className="truncate">Projected xP</span>
-          <span className="size-1 rounded-full bg-muted-foreground" />
-          <span>v0.1</span>
-          <ArrowRight aria-hidden="true" className="size-3" />
-          <span className="text-primary">GW38</span>
-        </div>
-
-        <DesktopThemeToggle isDark={isDark} onThemeChange={onThemeChange} />
-        <span className="text-primary md:hidden">GW38</span>
-      </div>
+      <button
+        type="button"
+        aria-label={`Toggle ${isDark ? "light" : "dark"} mode`}
+        onClick={() => onThemeChange(!isDark)}
+        className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-sidebar-border/80 bg-muted/40 text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+      >
+        {isDark ? (
+          <MoonStar aria-hidden="true" className="size-4" strokeWidth={1.6} />
+        ) : (
+          <SunDim aria-hidden="true" className="size-4.5" strokeWidth={1.6} />
+        )}
+      </button>
     </header>
   );
 }

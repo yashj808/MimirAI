@@ -15,18 +15,25 @@ type DashboardNavigation = {
   navigate: (pathname: string) => void;
 };
 
-const VALID_ROUTES = new Set([
+export const KNOWN_ROUTES = new Set([
   "/",
   "/recommender",
   "/fixtures",
   "/players",
   "/team-insights",
+  "/privacy",
 ]);
 
-function normalizeDashboardPath(rawPath: string | undefined): string {
+export function normalizeDashboardPath(rawPath: string | undefined): string {
   if (!rawPath) return "/";
-  const clean = rawPath.split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
-  return VALID_ROUTES.has(clean) ? clean : "/";
+  const basePath = rawPath.split(/[?#]/)[0]?.trim() ?? "";
+  const collapsed = basePath.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  if (!collapsed) return "/";
+  return collapsed.startsWith("/") ? collapsed : `/${collapsed}`;
+}
+
+export function isKnownDashboardRoute(pathname: string): boolean {
+  return KNOWN_ROUTES.has(normalizeDashboardPath(pathname));
 }
 
 const DashboardNavigationContext = createContext<DashboardNavigation | null>(

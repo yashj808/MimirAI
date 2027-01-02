@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { apiClient } from "./api/client";
+import { CookieBanner } from "./components/CookieBanner";
 import type { TeamInfo } from "./components/CustomFdrModal";
 import { FixturesPage } from "./components/FixturesPage";
 import { FreshnessBanner } from "./components/FreshnessBanner";
 import { HomeView } from "./components/HomeView";
+import { MobileStickyCta } from "./components/MobileStickyCta";
+import { NotFoundPage } from "./components/NotFoundPage";
 import { PlayerExplainDrawer } from "./components/PlayerExplainDrawer";
 import { PlayersPage } from "./components/PlayersPage";
+import { PrivacyPage } from "./components/PrivacyPage";
 import { RecommenderPage } from "./components/RecommenderPage";
 import { TeamInsightsPage } from "./components/TeamInsightsPage";
 import { DashboardShell } from "./components/watermelon/gridline-dashboard/components/layout/dashboard-shell";
 import {
+  DashboardLink,
   DashboardNavigationProvider,
+  isKnownDashboardRoute,
   useDashboardNavigation,
 } from "./components/watermelon/gridline-dashboard/components/navigation";
+import { trackEvent, trackPageView, useAnalyticsConsent } from "./lib/analytics";
 import type { DraftActionResult } from "./lib/drafts";
+import { usePageMetadata } from "./lib/metadata";
 import { computeSquadAtGw, usePlanStore } from "./state/usePlanStore";
 import type {
   FixtureOut,
@@ -34,6 +43,8 @@ interface InspectedPlayerState {
 
 function PlannerWorkspace() {
   const { pathname, navigate } = useDashboardNavigation();
+  usePageMetadata(pathname);
+  const { consent } = useAnalyticsConsent();
 
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const [players, setPlayers] = useState<PlayerOut[]>([]);
@@ -42,6 +53,7 @@ function PlannerWorkspace() {
   const [projections, setProjections] = useState<PlayerProjection[]>([]);
   const [loadingBootstrap, setLoadingBootstrap] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [bootstrapError, setBootstrapError] = useState(false);
 
   const {
     state: planState,
@@ -82,9 +94,34 @@ function PlannerWorkspace() {
   const [optimizing, setOptimizing] = useState(false);
   const [optimizeResult, setOptimizeResult] = useState<PlanOptimizeResponse | null>(null);
   const [inspectedState, setInspectedState] = useState<InspectedPlayerState | null>(null);
+  const [modalOverlayOpen, setModalOverlayOpen] = useState(false);
+  const [focusEntryRequestId, setFocusEntryRequestId] = useState(0);
+
+  useEffect(() => {
+    if (consent.status === "accepted") {
+      trackPageView(pathname);
+    }
+  }, [pathname, consent.status]);
+
+  useEffect(() => {
+    setModalOverlayOpen(false);
+  }, [pathname]);
+
+  const handleSyncSquadFromCta = useCallback(() => {
+    trackEvent("cta_click", pathname, {
+      cta: "mobile_sticky_sync_squad",
+      target: "/",
+    });
+    if (pathname !== "/") {
+      navigate("/");
+    }
+    setFocusEntryRequestId((n) => n + 1);
+  }, [pathname, navigate]);
 
   const loadBootstrap = useCallback(async () => {
     setLoadingBootstrap(true);
+    setBootstrapError(false);
+    setError(null);
     try {
       const [metaData, playersData, fixturesData] = await Promise.all([
         apiClient.getMeta(),
@@ -100,6 +137,10 @@ function PlannerWorkspace() {
       setOptStartGw(nextGw);
       setOptEndGw(metaData.total_gameweeks);
       return metaData;
+    } catch (err: unknown) {
+      setBootstrapError(true);
+      setError(err instanceof Error ? err.message : "Failed to load planner data");
+      return null;
     } finally {
       setLoadingBootstrap(false);
     }
@@ -169,9 +210,7 @@ function PlannerWorkspace() {
   }, []);
 
   useEffect(() => {
-    loadBootstrap().catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Failed to load planner data");
-    });
+    void loadBootstrap();
   }, [loadBootstrap]);
 
   const baseGw = meta?.next_gameweek ?? meta?.current_gameweek ?? planState.baseGw;
@@ -286,6 +325,10 @@ function PlannerWorkspace() {
     importedEntryId: number | null,
     usedChips: UsedChip[] = []
   ) => {
+    const isManual = importedEntryId == null;
+    trackEvent(isManual ? "squad_manual_create" : "squad_import", pathname, {
+      source: isManual ? "manual" : "fpl_id",
+    });
     setSquad(newSquad, name, baseGw, importedEntryId, usedChips);
     setActiveGw(baseGw);
     setTransferOutId(null);
@@ -334,6 +377,7 @@ function PlannerWorkspace() {
   const handleOptimize = async () => {
     if (!gwState) return;
     setOptimizing(true);
+    setBootstrapError(false);
     setError(null);
     try {
       const res = await apiClient.optimizePlans({
@@ -351,7 +395,12 @@ function PlannerWorkspace() {
         chips: planState.chipsByGw,
       });
       setOptimizeResult(res);
+      trackEvent("optimizer_run", pathname, {
+        horizon_gws: Math.max(1, optEndGw - optStartGw + 1),
+        max_transfers: maxTransfers,
+      });
     } catch (err: unknown) {
+      setBootstrapError(false);
       setError(err instanceof Error ? err.message : "Optimization failed");
     } finally {
       setOptimizing(false);
@@ -408,36 +457,64 @@ function PlannerWorkspace() {
     }
   };
 
+  const isPlannerRoute = isKnownDashboardRoute(pathname) && pathname !== "/privacy";
+
   return (
     <div className="mx-auto max-w-[1440px] space-y-4 p-3 sm:p-5">
+      <CookieBanner />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight">
-            FPL Transfer Planner
-          </h1>
+          {isPlannerRoute ? (
+            <h1 className="text-xl font-semibold tracking-tight">
+              FPL Transfer Planner
+            </h1>
+          ) : (
+            <span className="block text-xl font-semibold tracking-tight">
+              FPL Transfer Planner
+            </span>
+          )}
         </div>
-        {meta && (
-          <div className="flex-1 sm:flex-initial">
-            <FreshnessBanner meta={meta} />
-          </div>
-        )}
       </div>
 
       {error && (
         <section
-          className="rounded-xl border border-destructive/50 bg-destructive/10 p-3.5 text-sm text-destructive"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/50 bg-destructive/10 p-3.5 text-sm text-destructive"
           role="alert"
         >
-          <strong>Error:</strong> {error}
+          <div>
+            <strong>Error:</strong> {error}
+          </div>
+          {bootstrapError && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={loadingBootstrap}
+              onClick={() => {
+                void loadBootstrap();
+              }}
+            >
+              {loadingBootstrap ? "Retrying..." : "Retry"}
+            </Button>
+          )}
         </section>
       )}
 
       {loadingBootstrap && !meta && (
         <section
-          className="rounded-xl border border-border bg-card px-4 py-3 font-mono text-xs text-muted-foreground"
+          className="space-y-2.5 rounded-xl border border-border bg-card px-4 py-3.5"
           role="status"
+          aria-label="Loading planner data"
         >
-          Loading FPL season metadata, player pool, and full-season fixtures...
+          <p className="font-mono text-xs text-muted-foreground">
+            Loading FPL season metadata, player pool, and full-season fixtures...
+          </p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <div className="h-8 animate-pulse rounded-lg bg-muted/60" />
+            <div className="h-8 animate-pulse rounded-lg bg-muted/45" />
+            <div className="h-8 animate-pulse rounded-lg bg-muted/30" />
+          </div>
         </section>
       )}
 
@@ -455,6 +532,12 @@ function PlannerWorkspace() {
           }}
           onInspectPlayer={(playerId, gw) => setInspectedState({ playerId, gw })}
           onNavigateHome={() => navigate("/")}
+          onRecommendationSuccess={({ riskProfile, horizonGws }) =>
+            trackEvent("recommender_run", pathname, {
+              risk_profile: riskProfile,
+              horizon_gws: horizonGws,
+            })
+          }
         />
       ) : pathname === "/fixtures" ? (
         <FixturesPage
@@ -464,9 +547,11 @@ function PlannerWorkspace() {
           totalGameweeks={totalGameweeks}
           customFdr={planState.customFdr}
           fdrMode={fdrMode}
+          loadingBootstrap={loadingBootstrap}
           onChangeFdrMode={setFdrMode}
           onSetCustomFdr={setCustomFdrRating}
           onResetCustomFdr={resetCustomFdr}
+          onModalOpenChange={setModalOverlayOpen}
         />
       ) : pathname === "/players" ? (
         <PlayersPage
@@ -491,6 +576,10 @@ function PlannerWorkspace() {
           customFdr={planState.customFdr}
           fdrMode={fdrMode}
         />
+      ) : pathname === "/privacy" ? (
+        <PrivacyPage />
+      ) : !isKnownDashboardRoute(pathname) ? (
+        <NotFoundPage pathname={pathname} />
       ) : (
         <HomeView
           meta={meta}
@@ -557,6 +646,12 @@ function PlannerWorkspace() {
             for (const m of moves) addTransfer(m);
             if (moves.length > 0) setActiveGw(Math.max(baseGw, moves[0].gameweek));
           }}
+          onOpenRecommender={() => navigate("/recommender")}
+          focusEntryRequestId={focusEntryRequestId}
+          onCtaClick={(cta, target) =>
+            trackEvent("cta_click", pathname, { cta, target })
+          }
+          onModalOpenChange={setModalOverlayOpen}
         />
       )}
 
@@ -575,9 +670,34 @@ function PlannerWorkspace() {
         onClose={() => setInspectedState(null)}
       />
 
-      <footer className="border-t border-border/50 pt-3 text-center text-[11px] text-muted-foreground">
-        Projections are statistical estimates, not official FPL advice. Public team IDs are
-        read-only; no FPL password or cookie is ever requested.
+      <MobileStickyCta
+        pathname={pathname}
+        hasSquad={Boolean(squad)}
+        isOverlayOpen={inspectedState != null || modalOverlayOpen}
+        onSyncSquad={handleSyncSquadFromCta}
+        onOpenRecommender={() => {
+          trackEvent("cta_click", pathname, {
+            cta: "mobile_sticky_open_recommender",
+            target: "/recommender",
+          });
+          navigate("/recommender");
+        }}
+      />
+
+      <footer className="flex flex-col items-center justify-between gap-2 border-t border-border/50 pt-3 text-center text-[11px] text-muted-foreground sm:flex-row sm:text-left">
+        <div className="flex flex-col items-center gap-1 sm:items-start">
+          <p>
+            Projections are statistical estimates, not official FPL advice. Read-only public FPL
+            data only — no FPL password or login is ever requested.
+          </p>
+          {meta && <FreshnessBanner meta={meta} compact />}
+        </div>
+        <DashboardLink
+          href="/privacy"
+          className="shrink-0 font-medium text-primary underline underline-offset-4 hover:text-primary/80"
+        >
+          Privacy Policy &amp; Analytics
+        </DashboardLink>
       </footer>
     </div>
   );
