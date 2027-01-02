@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="MimirAI — FPL Transfer Planner" width="100%" />
+</p>
+
 # MimirAI — FPL Transfer Planner
 
 A free Fantasy Premier League (FPL) transfer planner built with **FastAPI**, **SQLite / SQLAlchemy**, **React + TypeScript (Vite)**, **Tailwind CSS v4**, and **Recharts**.

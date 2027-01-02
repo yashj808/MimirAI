@@ -1,0 +1,396 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-labelledby="bannerTitle bannerDesc">
+  <title id="bannerTitle">MimirAI — FPL Transfer Planner</title>
+  <desc id="bannerDesc">Dark-themed animated banner for MimirAI featuring a glowing neon teal accent border, Norse emblem, and CSS typewriter reveal tagline.</desc>
+
+  <defs>
+    <!-- Deep dark background gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070e12" />
+      <stop offset="55%" stop-color="#0b171c" />
+      <stop offset="100%" stop-color="#091318" />
+    </linearGradient>
+
+    <!-- Ambient teal & emerald radial glow -->
+    <radialGradient id="ambientGlowLeft" cx="18%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#0ab1ba" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#0ab1ba" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#0ab1ba" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="ambientGlowRight" cx="86%" cy="22%" r="36%">
+      <stop offset="0%" stop-color="#4edea3" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#4edea3" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Neon border gradient -->
+    <linearGradient id="neonBorderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0ab1ba" />
+      <stop offset="45%" stop-color="#4edea3" />
+      <stop offset="75%" stop-color="#0ab1ba" />
+      <stop offset="100%" stop-color="#22d3ee" />
+    </linearGradient>
+
+    <!-- Travelling border highlight gradient -->
+    <linearGradient id="traceGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4edea3" stop-opacity="0" />
+      <stop offset="50%" stop-color="#4edea3" stop-opacity="1" />
+      <stop offset="100%" stop-color="#0ab1ba" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Accent text gradient -->
+    <linearGradient id="aiTextGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0ab1ba" />
+      <stop offset="100%" stop-color="#4edea3" />
+    </linearGradient>
+
+    <!-- Neon glow filter -->
+    <filter id="neonGlow" x="-8%" y="-20%" width="116%" height="140%">
+      <feGaussianBlur stdDeviation="5" result="blur1" />
+      <feGaussianBlur stdDeviation="11" result="blur2" />
+      <feMerge>
+        <feMergeNode in="blur2" />
+        <feMergeNode in="blur1" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <!-- Soft icon glow -->
+    <filter id="iconGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="3.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <!-- Subtle Watermelon Gridline pattern -->
+    <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#0ab1ba" stroke-opacity="0.065" stroke-width="1" />
+    </pattern>
+
+    <!-- Clip for inner background -->
+    <clipPath id="cardClip">
+      <rect x="12" y="12" width="1176" height="276" rx="20" />
+    </clipPath>
+
+    <!-- Typewriter reveal clipPath (animates width via CSS scaleX) -->
+    <clipPath id="typewriterClip">
+      <rect class="type-mask" x="268" y="182" width="528" height="38" />
+    </clipPath>
+  </defs>
+
+  <style>
+    .title-font {
+      font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+    .mono-font {
+      font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+    }
+
+    /* Pulsing neon border halo */
+    .border-glow {
+      animation: borderPulse 4.2s ease-in-out infinite;
+    }
+
+    /* Travelling neon beam around the border */
+    .border-trace {
+      stroke-dasharray: 220 2720;
+      animation: borderTrace 7s linear infinite;
+    }
+
+    /* Subtle eye and halo pulse on Mimir emblem */
+    .emblem-halo {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: haloSpin 26s linear infinite;
+    }
+    .eye-glow {
+      animation: eyePulse 3.2s ease-in-out infinite;
+    }
+
+    /* Smooth CSS typewriter reveal (52 characters across 528px) */
+    .type-mask {
+      transform-box: fill-box;
+      transform-origin: left center;
+      transform: scaleX(0);
+      animation: typeReveal 3.6s steps(52, end) 0.45s forwards;
+    }
+
+    /* Synchronized neon caret */
+    .type-caret {
+      opacity: 0;
+      animation:
+        caretMove 3.6s steps(52, end) 0.45s forwards,
+        caretBlink 0.85s step-end 0.45s infinite;
+    }
+
+    /* Gentle staggered entrance for feature chips */
+    .chip-1 { opacity: 0; animation: chipFade 0.6s ease-out 0.35s forwards; }
+    .chip-2 { opacity: 0; animation: chipFade 0.6s ease-out 0.55s forwards; }
+    .chip-3 { opacity: 0; animation: chipFade 0.6s ease-out 0.75s forwards; }
+
+    @keyframes borderPulse {
+      0%, 100% { opacity: 0.65; }
+      50% { opacity: 1; }
+    }
+
+    @keyframes borderTrace {
+      0% { stroke-dashoffset: 0; }
+      100% { stroke-dashoffset: -2940; }
+    }
+
+    @keyframes haloSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes eyePulse {
+      0%, 100% { opacity: 0.85; }
+      50% { opacity: 1; }
+    }
+
+    @keyframes typeReveal {
+      from { transform: scaleX(0); }
+      to { transform: scaleX(1); }
+    }
+
+    @keyframes caretMove {
+      from { transform: translateX(0px); }
+      to { transform: translateX(526px); }
+    }
+
+    @keyframes caretBlink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+
+    @keyframes chipFade {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .border-glow,
+      .border-trace,
+      .emblem-halo,
+      .eye-glow,
+      .type-mask,
+      .type-caret,
+      .chip-1,
+      .chip-2,
+      .chip-3 {
+        animation: none !important;
+      }
+      .type-mask { transform: scaleX(1) !important; }
+      .type-caret { opacity: 0 !important; }
+      .chip-1, .chip-2, .chip-3 { opacity: 1 !important; transform: none !important; }
+    }
+  </style>
+
+  <!-- Card background & gridlines -->
+  <g clip-path="url(#cardClip)">
+    <rect x="12" y="12" width="1176" height="276" fill="url(#bgGrad)" />
+    <rect x="12" y="12" width="1176" height="276" fill="url(#gridPattern)" />
+    <rect x="12" y="12" width="1176" height="276" fill="url(#ambientGlowLeft)" />
+    <rect x="12" y="12" width="1176" height="276" fill="url(#ambientGlowRight)" />
+
+    <!-- Subtle top highlight line -->
+    <line x1="60" y1="13" x2="1140" y2="13" stroke="#4edea3" stroke-opacity="0.22" stroke-width="1" />
+  </g>
+
+  <!-- Glowing neon accent border -->
+  <rect
+    class="border-glow"
+    x="12"
+    y="12"
+    width="1176"
+    height="276"
+    rx="20"
+    fill="none"
+    stroke="url(#neonBorderGrad)"
+    stroke-width="2"
+    filter="url(#neonGlow)"
+  />
+  <!-- Crisp inner border -->
+  <rect
+    x="12"
+    y="12"
+    width="1176"
+    height="276"
+    rx="20"
+    fill="none"
+    stroke="url(#neonBorderGrad)"
+    stroke-opacity="0.85"
+    stroke-width="1.4"
+  />
+  <!-- Animated neon travelling beam -->
+  <rect
+    class="border-trace"
+    x="12"
+    y="12"
+    width="1176"
+    height="276"
+    rx="20"
+    fill="none"
+    stroke="#4edea3"
+    stroke-width="2.4"
+    stroke-linecap="round"
+    filter="url(#neonGlow)"
+  />
+
+  <!-- Left MimirAI Norse Emblem (144x144 container) -->
+  <g transform="translate(82, 78)">
+    <rect
+      x="0"
+      y="0"
+      width="144"
+      height="144"
+      rx="28"
+      fill="#0b191d"
+      stroke="#0ab1ba"
+      stroke-opacity="0.45"
+      stroke-width="1.5"
+    />
+    <g transform="translate(12, 12) scale(3)">
+      <!-- Runic halo -->
+      <circle
+        class="emblem-halo"
+        cx="20"
+        cy="20"
+        r="16.5"
+        fill="none"
+        stroke="#0ab1ba"
+        stroke-opacity="0.32"
+        stroke-width="0.9"
+        stroke-dasharray="2.5 2.5"
+      />
+      <!-- Curved Norse horns -->
+      <path
+        d="M12.5 14.5C9.2 12.6 8.2 8.8 10.6 6.2C11.9 4.8 13.7 4.7 14.8 5.8C13.1 6.7 12.6 8.8 13.9 10.6"
+        fill="none"
+        stroke="#0ab1ba"
+        stroke-width="2.1"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M27.5 14.5C30.8 12.6 31.8 8.8 29.4 6.2C28.1 4.8 26.3 4.7 25.2 5.8C26.9 6.7 27.4 8.8 26.1 10.6"
+        fill="none"
+        stroke="#0ab1ba"
+        stroke-width="2.1"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <!-- Head & wise brow -->
+      <path
+        d="M13 15.5C13 11.4 16.1 8.5 20 8.5C23.9 8.5 27 11.4 27 15.5V20.2C27 22.8 24.4 24.8 20 24.8C15.6 24.8 13 22.8 13 20.2V15.5Z"
+        fill="#0ab1ba"
+        fill-opacity="0.16"
+        stroke="#0ab1ba"
+        stroke-width="1.5"
+      />
+      <!-- Forehead wisdom rune -->
+      <path
+        d="M20 10.7V13.8M18.6 12.2L20 10.9L21.4 12.2"
+        fill="none"
+        stroke="#4edea3"
+        stroke-width="1.15"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <!-- Glowing eyes -->
+      <g class="eye-glow" filter="url(#iconGlow)">
+        <ellipse cx="16.8" cy="17.2" rx="1.6" ry="1.15" fill="#4edea3" />
+        <ellipse cx="23.2" cy="17.2" rx="1.6" ry="1.15" fill="#4edea3" />
+      </g>
+      <!-- Braided Norse beard -->
+      <path
+        d="M13.5 21.2C13.5 26.8 16.2 31.6 20 34.8C23.8 31.6 26.5 26.8 26.5 21.2"
+        fill="#0ab1ba"
+        fill-opacity="0.22"
+        stroke="#0ab1ba"
+        stroke-width="1.6"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M15.8 22.2C17.4 21.2 18.8 21.2 20 22C21.2 21.2 22.6 21.2 24.2 22.2"
+        fill="none"
+        stroke="#0ab1ba"
+        stroke-width="1.35"
+        stroke-linecap="round"
+      />
+      <path
+        d="M17.8 25.5L20 31.2L22.2 25.5"
+        fill="none"
+        stroke="#4edea3"
+        stroke-opacity="0.7"
+        stroke-width="1.15"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </g>
+  </g>
+
+  <!-- Eyebrow pill -->
+  <g transform="translate(268, 72)">
+    <rect x="0" y="0" width="276" height="26" rx="13" fill="#0ab1ba" fill-opacity="0.12" stroke="#0ab1ba" stroke-opacity="0.4" stroke-width="1" />
+    <circle cx="15" cy="13" r="3.5" fill="#4edea3" />
+    <text x="27" y="17" class="mono-font" font-size="11.5" font-weight="600" letter-spacing="1.2" fill="#4edea3">
+      FPL TRANSFER PLANNER · GW1–GW38
+    </text>
+  </g>
+
+  <!-- Main Brand Title -->
+  <text x="268" y="160" class="title-font" font-size="60" font-weight="800" letter-spacing="-1.2" fill="#f1f5f9">
+    Mimir<tspan fill="url(#aiTextGrad)">AI</tspan>
+  </text>
+
+  <!-- Tagline with smooth CSS typewriter reveal -->
+  <g clip-path="url(#typewriterClip)">
+    <text
+      x="268"
+      y="208"
+      class="mono-font"
+      font-size="17.5"
+      font-weight="500"
+      letter-spacing="0.4"
+      fill="#cbd5e1"
+      textLength="524"
+      lengthAdjust="spacing"
+    >Full-Season Projections · 5-FT Rollover · Custom FDR</text>
+  </g>
+  <!-- Synchronized blinking neon caret -->
+  <rect
+    class="type-caret"
+    x="268"
+    y="191"
+    width="2.5"
+    height="21"
+    rx="1"
+    fill="#4edea3"
+    filter="url(#iconGlow)"
+  />
+
+  <!-- Right-side compact capability chips -->
+  <g transform="translate(918, 80)">
+    <g class="chip-1">
+      <rect x="0" y="0" width="214" height="38" rx="10" fill="#0e1e24" fill-opacity="0.9" stroke="#0ab1ba" stroke-opacity="0.32" stroke-width="1" />
+      <circle cx="18" cy="19" r="3.5" fill="#0ab1ba" />
+      <text x="32" y="23" class="mono-font" font-size="12.5" font-weight="600" fill="#e2e8f0">Per-Fixture xP</text>
+      <text x="196" y="23" text-anchor="end" class="mono-font" font-size="11" fill="#4edea3">GW38</text>
+    </g>
+
+    <g class="chip-2" transform="translate(0, 50)">
+      <rect x="0" y="0" width="214" height="38" rx="10" fill="#0e1e24" fill-opacity="0.9" stroke="#0ab1ba" stroke-opacity="0.32" stroke-width="1" />
+      <circle cx="18" cy="19" r="3.5" fill="#4edea3" />
+      <text x="32" y="23" class="mono-font" font-size="12.5" font-weight="600" fill="#e2e8f0">Team Insights</text>
+      <text x="196" y="23" text-anchor="end" class="mono-font" font-size="11" fill="#94a3b8">xG / CS%</text>
+    </g>
+
+    <g class="chip-3" transform="translate(0, 100)">
+      <rect x="0" y="0" width="214" height="38" rx="10" fill="#0e1e24" fill-opacity="0.9" stroke="#0ab1ba" stroke-opacity="0.32" stroke-width="1" />
+      <circle cx="18" cy="19" r="3.5" fill="#22d3ee" />
+      <text x="32" y="23" class="mono-font" font-size="12.5" font-weight="600" fill="#e2e8f0">Read-Only Sync</text>
+      <text x="196" y="23" text-anchor="end" class="mono-font" font-size="11" fill="#94a3b8">No Login</text>
+    </g>
+  </g>
+</svg>
