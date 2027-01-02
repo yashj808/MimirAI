@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Info, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -66,6 +66,7 @@ interface DecisionWorkspaceProps {
   onChangeMaxTransfers: (max: number) => void;
   onOptimize: () => void;
   onApplyPlan: (transfers: TransferMove[]) => void;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 export function DecisionWorkspace({
@@ -98,6 +99,7 @@ export function DecisionWorkspace({
   onChangeMaxTransfers,
   onOptimize,
   onApplyPlan,
+  onModalOpenChange,
 }: DecisionWorkspaceProps) {
   const [tab, setTab] = useState<RightTab>("players");
   const [subTab, setSubTab] = useState<"all" | "watchlist">("all");
@@ -111,8 +113,23 @@ export function DecisionWorkspace({
   const effectivePos = transferOutPlayer ? transferOutPlayer.position : posFilter;
   const squadIds = useMemo(() => new Set(gwState.picks.map((p) => p.player_id)), [gwState.picks]);
 
+  const maxPriceTrimmed = maxPrice.trim();
+  const parsedMaxPrice = maxPriceTrimmed === "" ? null : Number(maxPriceTrimmed);
+  const maxPriceError =
+    maxPriceTrimmed !== "" &&
+    (parsedMaxPrice == null ||
+      !Number.isFinite(parsedMaxPrice) ||
+      parsedMaxPrice < 3.5 ||
+      parsedMaxPrice > 20)
+      ? "Max price must be between £3.5m and £20.0m."
+      : null;
+
   const filteredPlayers = useMemo(() => {
-    const maxPriceTenths = Math.round((Number(maxPrice) || 20) * 10);
+    const validMaxPrice =
+      parsedMaxPrice != null && Number.isFinite(parsedMaxPrice) && !maxPriceError
+        ? parsedMaxPrice
+        : 20;
+    const maxPriceTenths = Math.round(validMaxPrice * 10);
     return players
       .filter((p) => (subTab === "watchlist" ? planState.watchlistIds.includes(p.id) : true))
       .filter((p) => effectivePos === "ALL" || p.position === effectivePos)
@@ -147,7 +164,8 @@ export function DecisionWorkspace({
     planState.watchlistIds,
     effectivePos,
     teamFilter,
-    maxPrice,
+    parsedMaxPrice,
+    maxPriceError,
     search,
     sortBy,
     projectionsById,
@@ -166,11 +184,17 @@ export function DecisionWorkspace({
 
   const activeTab: RightTab = transferOutPlayer ? "players" : tab;
 
+  useEffect(() => {
+    if (activeTab !== "ticker") {
+      onModalOpenChange?.(false);
+    }
+  }, [activeTab, onModalOpenChange]);
+
   return (
-    <Card className="h-fit" aria-label="Decision Workspace">
+    <Card className="h-fit min-w-0" aria-label="Decision Workspace">
       <CardContent className="space-y-4 pt-0">
         {/* Top workspace tabs */}
-        <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-muted/60 p-1">
+        <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-muted/60 p-1 sm:grid-cols-4">
           {(
             [
               ["players", "Players"],
@@ -268,6 +292,8 @@ export function DecisionWorkspace({
                 min="3.5"
                 max="20"
                 aria-label="Max price"
+                aria-invalid={Boolean(maxPriceError)}
+                aria-describedby={maxPriceError ? "workspace-max-price-error" : undefined}
                 placeholder="Max £"
                 value={maxPrice}
                 onChange={(e) => setMaxPrice(e.target.value)}
@@ -291,6 +317,12 @@ export function DecisionWorkspace({
               </select>
             </div>
 
+            {maxPriceError && (
+              <p id="workspace-max-price-error" className="text-xs text-destructive" role="alert">
+                {maxPriceError}
+              </p>
+            )}
+
             {/* Player pool table */}
             <div className="max-h-[460px] overflow-auto overscroll-contain rounded-xl border border-border">
               <table className="w-full border-collapse text-xs">
@@ -304,7 +336,16 @@ export function DecisionWorkspace({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredPlayers.map((p) => {
+                  {filteredPlayers.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">
+                        {subTab === "watchlist" && planState.watchlistIds.length === 0
+                          ? "Your watchlist is empty. Star players to track them here."
+                          : "No players match the current filters."}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPlayers.map((p) => {
                     const inSquad = squadIds.has(p.id);
                     const watched = planState.watchlistIds.includes(p.id);
                     const xp = projectionsById.get(p.id)?.expected_points ?? null;
@@ -412,7 +453,8 @@ export function DecisionWorkspace({
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -430,6 +472,7 @@ export function DecisionWorkspace({
             onChangeFdrMode={onChangeFdrMode}
             onSetCustomFdr={onSetCustomFdr}
             onResetCustomFdr={onResetCustomFdr}
+            onModalOpenChange={onModalOpenChange}
           />
         )}
 

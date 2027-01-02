@@ -12,9 +12,11 @@ interface FixturesPageProps {
   totalGameweeks: number;
   customFdr: CustomFdrMap;
   fdrMode: FdrMode;
+  loadingBootstrap?: boolean;
   onChangeFdrMode: (mode: FdrMode) => void;
   onSetCustomFdr: (mode: FdrMode, teamId: number, rating: number) => void;
   onResetCustomFdr: (mode?: FdrMode) => void;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 export function FixturesPage({
@@ -24,9 +26,11 @@ export function FixturesPage({
   totalGameweeks,
   customFdr,
   fdrMode,
+  loadingBootstrap = false,
   onChangeFdrMode,
   onSetCustomFdr,
   onResetCustomFdr,
+  onModalOpenChange,
 }: FixturesPageProps) {
   const [startGw, setStartGw] = useState<number>(() =>
     Math.min(totalGameweeks, Math.max(1, defaultStartGw))
@@ -57,11 +61,11 @@ export function FixturesPage({
   }, [fixtures, scheduleGwFilter, scheduleTeamFilter]);
 
   return (
-    <div className="space-y-5" aria-label="Full-Season Fixtures Page">
-      <Card>
+    <div className="min-w-0 space-y-5" aria-label="Full-Season Fixtures Page">
+      <Card className="min-w-0">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <CardTitle>Fixtures &amp; Custom FDR Ticker (GW1–GW{totalGameweeks})</CardTitle>
               <CardDescription>
                 Analyze fixture swings across the full season and customize 1–5 team difficulty
@@ -88,9 +92,24 @@ export function FixturesPage({
         </CardHeader>
         <CardContent>
           {teams.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              No teams or fixtures loaded yet.
-            </p>
+            loadingBootstrap ? (
+              <div
+                role="status"
+                aria-label="Loading fixtures"
+                className="space-y-2.5 py-4"
+              >
+                <p className="font-mono text-xs text-muted-foreground">
+                  Loading full-season teams and fixtures...
+                </p>
+                <div className="h-8 animate-pulse rounded-lg bg-muted/60" />
+                <div className="h-8 animate-pulse rounded-lg bg-muted/40" />
+                <div className="h-8 animate-pulse rounded-lg bg-muted/30" />
+              </div>
+            ) : (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                No teams or fixtures loaded yet.
+              </p>
+            )
           ) : (
             <FixtureTicker
               teams={teams}
@@ -102,12 +121,13 @@ export function FixturesPage({
               onChangeFdrMode={onChangeFdrMode}
               onSetCustomFdr={onSetCustomFdr}
               onResetCustomFdr={onResetCustomFdr}
+              onModalOpenChange={onModalOpenChange}
             />
           )}
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="min-w-0">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -156,7 +176,7 @@ export function FixturesPage({
               No fixtures match the selected filters.
             </p>
           ) : (
-            <div className="max-h-[460px] overflow-auto rounded-xl border border-border">
+            <div className="max-h-[460px] max-w-full overflow-auto rounded-xl border border-border">
               <table className="w-full border-collapse text-xs">
                 <thead className="sticky top-0 z-10 bg-muted font-mono text-muted-foreground">
                   <tr>

@@ -236,6 +236,10 @@ export function DraftsModal({
                   <Input
                     type="text"
                     aria-label="Draft name"
+                    aria-invalid={renamingId === null && Boolean(error)}
+                    aria-describedby={
+                      renamingId === null && error ? "drafts-modal-error" : undefined
+                    }
                     placeholder="e.g. Wildcard GW18"
                     maxLength={MAX_DRAFT_NAME_LENGTH}
                     disabled={isLimitReached}
@@ -281,6 +285,7 @@ export function DraftsModal({
 
             {error && (
               <div
+                id="drafts-modal-error"
                 role="alert"
                 className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
               >
@@ -332,6 +337,8 @@ export function DraftsModal({
                         <Input
                           type="text"
                           aria-label={`Rename ${draft.name}`}
+                          aria-invalid={Boolean(error)}
+                          aria-describedby={error ? "drafts-modal-error" : undefined}
                           maxLength={MAX_DRAFT_NAME_LENGTH}
                           value={renameInput}
                           onChange={(e) => setRenameInput(e.target.value)}

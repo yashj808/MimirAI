@@ -29,6 +29,22 @@ export function ChipsBar({ activeGw, chipsByGw, usedChips = [], onToggleChip }: 
         );
         const plannedGw = plannedEntry ? Number(plannedEntry[0]) : null;
         const isActiveHere = !officialUsed && plannedGw === activeGw;
+        const adjacentFreeHitGw =
+          id === "free_hit" && !officialUsed && !isActiveHere
+            ? (usedChips.find(
+                (c) => c.name === "free_hit" && Math.abs(c.event - activeGw) === 1
+              )?.event ??
+              (() => {
+                const entry = Object.entries(chipsByGw).find(
+                  ([gwStr, v]) =>
+                    v === "free_hit" &&
+                    Math.abs(Number(gwStr) - activeGw) === 1 &&
+                    getChipHalf(Number(gwStr)) !== activeHalf
+                );
+                return entry ? Number(entry[0]) : null;
+              })())
+            : null;
+        const isConsecutiveFhBlocked = adjacentFreeHitGw !== null;
 
         let subLabel = "Available";
         let stateClasses =
@@ -36,6 +52,10 @@ export function ChipsBar({ activeGw, chipsByGw, usedChips = [], onToggleChip }: 
 
         if (officialUsed) {
           subLabel = `Used (GW${officialUsed.event})`;
+          stateClasses =
+            "border-rose-500/30 bg-rose-500/8 text-rose-400/80 opacity-75 cursor-not-allowed";
+        } else if (isConsecutiveFhBlocked) {
+          subLabel = `Blocked (GW${adjacentFreeHitGw} FH)`;
           stateClasses =
             "border-rose-500/30 bg-rose-500/8 text-rose-400/80 opacity-75 cursor-not-allowed";
         } else if (isActiveHere) {
@@ -51,13 +71,15 @@ export function ChipsBar({ activeGw, chipsByGw, usedChips = [], onToggleChip }: 
           <button
             key={id}
             type="button"
-            disabled={Boolean(officialUsed)}
+            disabled={Boolean(officialUsed) || isConsecutiveFhBlocked}
             title={
               officialUsed
                 ? `${label} was already used by this FPL account in GW${officialUsed.event} (${
                     activeHalf === 1 ? "1st half: GW1–19" : "2nd half: GW20–38"
                   })`
-                : `Toggle ${label} for GW${activeGw}`
+                : isConsecutiveFhBlocked
+                  ? `Free Hit cannot be played in consecutive gameweeks (GW${adjacentFreeHitGw} Free Hit active)`
+                  : `Toggle ${label} for GW${activeGw}`
             }
             onClick={() => onToggleChip(activeGw, id)}
             className={`flex flex-col items-center justify-center rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${stateClasses}`}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fdrBadgeClass, getEffectiveDifficulty } from "../lib/fdr";
@@ -15,6 +15,7 @@ interface FixtureTickerProps {
   onChangeFdrMode: (mode: FdrMode) => void;
   onSetCustomFdr: (mode: FdrMode, teamId: number, rating: number) => void;
   onResetCustomFdr: (mode?: FdrMode) => void;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 export function FixtureTicker({
@@ -27,10 +28,15 @@ export function FixtureTicker({
   onChangeFdrMode,
   onSetCustomFdr,
   onResetCustomFdr,
+  onModalOpenChange,
 }: FixtureTickerProps) {
   const [windowSize, setWindowSize] = useState<number>(6);
   const [sortOrder, setSortOrder] = useState<"easiest" | "hardest">("easiest");
   const [modalOpen, setModalOpen] = useState(false);
+
+  useEffect(() => {
+    onModalOpenChange?.(modalOpen);
+  }, [modalOpen, onModalOpenChange]);
 
   const remainingGws = Math.max(1, totalGameweeks - startGw + 1);
   const presetWindows = useMemo(() => {
@@ -104,7 +110,7 @@ export function FixtureTicker({
         </Button>
       </div>
 
-      <div className="max-h-[520px] overflow-auto rounded-xl border border-border">
+      <div className="max-h-[520px] max-w-full overflow-auto rounded-xl border border-border">
         <table className="w-full border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-muted text-muted-foreground">
             <tr>

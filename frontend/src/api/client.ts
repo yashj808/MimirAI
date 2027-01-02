@@ -29,6 +29,12 @@ export class ApiError extends Error {
 }
 
 function formatErrorDetail(status: number, rawText: string): string {
+  if (status >= 500) {
+    if (status === 503) return "FPL data is syncing. Please try again shortly (503).";
+    if (status === 502) return "Upstream FPL service is temporarily unavailable (502).";
+    return "Service temporarily unavailable. Please try again shortly.";
+  }
+
   const trimmed = rawText.trim();
   if (trimmed) {
     try {
@@ -46,15 +52,11 @@ function formatErrorDetail(status: number, rawText: string): string {
         return `${parsed.message.trim()} (${status})`;
       }
     } catch {
-      // Not JSON; fall through to raw text if concise
-    }
-    if (trimmed.length <= 200 && !trimmed.startsWith("<")) {
-      return `${trimmed} (${status})`;
+      // Not JSON; do not echo arbitrary raw server/proxy payloads
     }
   }
   if (status === 404) return "Requested resource not found (404).";
-  if (status === 503) return "Data snapshot is not ready yet. Please refresh FPL data (503).";
-  if (status === 502) return "Upstream FPL service is temporarily unavailable (502).";
+  if (status === 429) return "Too many requests. Please wait a moment and try again (429).";
   return `Request failed (${status}).`;
 }
 
