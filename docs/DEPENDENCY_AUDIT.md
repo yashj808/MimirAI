@@ -1,6 +1,6 @@
 # Dependency & Supply Chain Audit — MimirAI
 
-**Audit Date:** 2026-12-23
+**Audit Date:** 2027-01-02
 
 ## 1. Frontend (`frontend/package.json` / `package-lock.json`)
 - **Production Runtime (`npm audit --omit=dev`):** **0 vulnerabilities** across 287 production dependencies.
@@ -18,4 +18,4 @@
 ## 2. Backend (`backend/pyproject.toml`)
 - Core installed runtime packages: `fastapi 0.168.0`, `starlette 1.10.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `SQLAlchemy 2.1.10`, `httpx 0.29.0`, `uvicorn 0.56.0`, `pandas 3.1.2`.
 - **Tooling Gap (Documented):** `pip-audit`, `bandit`, and `semgrep` are not installed in the local virtualenv. Before public launch, add `pip-audit` and `bandit -r app/` to `.github/workflows/ci.yml` and pin production dependencies with a lockfile (`uv.lock` or `pip-compile`).
-- **Note:** `pandas` is listed in `backend/pyproject.toml` dependencies; verify whether it can be moved to an optional analytics extra to slim production container images.
+- **Core runtime slimming:** `pandas` was moved out of core `dependencies` into the optional `[project.optional-dependencies].analytics` extra in `backend/pyproject.toml` since no runtime endpoint or script imports it.

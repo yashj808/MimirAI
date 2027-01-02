@@ -5,6 +5,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
+build/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
@@ -47,7 +48,10 @@ frontend/coverage/
 *.tsbuildinfo
 playwright-report/
 test-results/
+frontend/playwright/.cache/
 *.bak
+*.tmp
+*.temp
 
 # OS & Editor files
 .DS_Store
