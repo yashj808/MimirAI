@@ -119,5 +119,6 @@ class PlayerInsightsResponse(BaseModel):
     matchup_context: Optional[MatchupContext] = None
     discipline_risk: Optional[DisciplineRisk] = None
     projection: Optional[PlayerProjection] = None
+    upcoming_fixture_projections: dict[int, float] = Field(default_factory=dict)
     data_as_of: Optional[datetime] = None
     is_stale: bool = False

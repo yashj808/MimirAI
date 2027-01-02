@@ -296,6 +296,32 @@ async def get_player_insights(
             teams_by_id=teams_by_id,
         )
 
+    upcoming_fixture_projections: dict[int, float] = {}
+    upcoming_gw_ids = [
+        gw.id for gw in gw_by_id.values() if gw.number >= target_gw
+    ]
+    if upcoming_gw_ids:
+        upcoming_fix_stmt = select(Fixture).where(
+            Fixture.gameweek_id.in_(upcoming_gw_ids),
+            (Fixture.home_team_id == player.team_id) | (Fixture.away_team_id == player.team_id),
+        )
+        if season is not None:
+            upcoming_fix_stmt = upcoming_fix_stmt.where(Fixture.season_id == season.id)
+        for fix in db.scalars(upcoming_fix_stmt).all():
+            if fix.gameweek_id is None or fix.gameweek_id not in gw_by_id:
+                continue
+            fix_gw_num = gw_by_id[fix.gameweek_id].number
+            fix_proj = project_player_gameweek(
+                player=player,
+                gameweek=fix_gw_num,
+                team_fixtures=[fix],
+                gw_has_any_fixtures=True,
+                data_as_of=latest_ok.fetched_at if latest_ok else None,
+                recent_stats=sorted_stats,
+                teams_by_id=teams_by_id,
+            )
+            upcoming_fixture_projections[fix.id] = fix_proj.expected_points
+
     player_out = PlayerOut(
         id=player.id,
         fpl_id=player.fpl_id,
@@ -328,6 +354,7 @@ async def get_player_insights(
         matchup_context=matchup,
         discipline_risk=discipline_risk,
         projection=projection,
+        upcoming_fixture_projections=upcoming_fixture_projections,
         data_as_of=latest_ok.fetched_at if latest_ok else None,
         is_stale=is_stale,
     )
